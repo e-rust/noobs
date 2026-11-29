@@ -199,6 +199,8 @@ pub enum Mark {
     Line(Arrow),
     Rect(Frame),
     Stroke(Stroke),
+    /// Um ponteiro do mouse ([`crate::pointer`]).
+    Pointer(crate::pointer::Pointer),
 }
 
 impl Mark {
@@ -209,6 +211,7 @@ impl Mark {
             Mark::Line(a) => points_bounds(&[(a.x1, a.y1), (a.x2, a.y2)], a.width),
             Mark::Rect(f) => f.bounds(),
             Mark::Stroke(s) => s.bounds(),
+            Mark::Pointer(p) => p.bounds(),
         }
     }
 }
@@ -271,6 +274,7 @@ fn pt((x, y): (f32, f32)) -> PointF {
 /// Desenha `m` em `canvas` (coordenadas do form).
 pub fn draw(canvas: &mut dyn Canvas, m: &Mark) {
     match m {
+        Mark::Pointer(p) => crate::pointer::draw(canvas, p),
         Mark::Arrow(a) => {
             let (s0, s1, head) = shape(a);
             if a.len() > head_size(a.width).0 {

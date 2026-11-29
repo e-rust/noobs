@@ -4,13 +4,15 @@
 //!
 //! * `imgShot`: a tela congelada no instante do atalho (o print), nítida;
 //! * `pnlShotStage`: por cima dela, o escurecido fora da área, a borda tracejada, as alças, o
-//!   rótulo do tamanho, as marcas (setas, linhas, retângulos, lápis e marca-texto) e a dica do
-//!   botão sob o mouse; recebe o mouse (escolher a área, mexer nela, desenhar);
+//!   rótulo do tamanho, as marcas (setas, linhas, retângulos, lápis, marca-texto e ponteiros do
+//!   mouse) e a dica do botão sob o mouse; recebe o mouse (escolher a área, mexer nela,
+//!   desenhar);
 //! * `lyShotTexts`: os textos, cada um um `Memo` só texto (`plain`) que cresce com o que se
 //!   digita (`auto_size`), recortados na área escolhida (a camada anda com ela). O Memo traz
 //!   o cursor, a seleção, os atalhos (setas, Home, End, Ctrl+A/C/X/V/Z...) e o menu de texto;
-//! * `pnlShotBar`: a barra (Lápis, Linha, Seta, Retângulo, Marca-texto, Texto | cor, − tamanho
-//!   + | Desfazer | Copiar, Salvar, Fechar) e o seletor de cores, desenhados aqui.
+//! * `pnlShotBar`: a barra (Lápis, Linha, Seta, Retângulo, Marca-texto, Texto, Ponteiro | cor
+//!   (com o Ponteiro, qual ponteiro), − tamanho + | Desfazer | Copiar, Salvar, Fechar) e o
+//!   seletor de cores (ou de ponteiros), desenhados aqui.
 //!
 //! A imagem final é o pedaço do form na área escolhida (`Ui::render_rgba`), sem o escurecido,
 //! a borda, as alças, a barra e o cursor dos textos: o mesmo desenho da tela.
@@ -18,14 +20,16 @@
 //! Teclado (o form vê antes, `key_preview`): Esc cancela (com o seletor aberto, fecha ele;
 //! digitando, termina o texto); Enter salva (digitando, termina o texto; Shift+Enter, nova
 //! linha); Ctrl+C copia; Ctrl+Z desfaz a última marca; Ctrl+B, Ctrl+I e Ctrl+S trocam o
-//! negrito, o itálico e o sublinhado do texto. A roda do mouse (ou − e +): a espessura ou o
-//! tamanho da fonte. A ferramenta, a cor, os tamanhos e o estilo ficam no config.
+//! negrito, o itálico e o sublinhado do texto. A roda do mouse (ou − e +): a espessura, o
+//! tamanho da fonte ou o do ponteiro; com o Ponteiro, o Shift+roda gira de 15 em 15°. A
+//! ferramenta, a cor, os tamanhos, o estilo e o ponteiro (qual, tamanho e giro) ficam no config.
 
 use std::cell::RefCell;
 
 use aylis::prelude::*;
 
 use crate::annotate as an;
+use crate::pointer::{self as pt, CursorKind};
 use crate::engine::AreaRect;
 use crate::generated::FrmPrint;
 use crate::{config, lang, log, mainthread};
@@ -68,10 +72,12 @@ enum Tool {
     Rect,
     Marker,
     Text,
+    /// Um ponteiro do mouse ([`crate::pointer`]): segue o mouse e o clique o põe.
+    Pointer,
 }
 
 /// As ferramentas, na ordem da barra.
-const TOOLS: [Tool; 6] = [Tool::Pen, Tool::Line, Tool::Arrow, Tool::Rect, Tool::Marker, Tool::Text];
+const TOOLS: [Tool; 7] = [Tool::Pen, Tool::Line, Tool::Arrow, Tool::Rect, Tool::Marker, Tool::Text, Tool::Pointer];
 
 impl Tool {
     fn freehand(self) -> bool {
@@ -86,6 +92,7 @@ impl Tool {
             Tool::Rect => "shot-rect",
             Tool::Marker => "shot-marker",
             Tool::Text => "shot-text",
+            Tool::Pointer => "shot-pointer",
         }
     }
 
@@ -97,18 +104,20 @@ impl Tool {
             Tool::Rect => "rect",
             Tool::Marker => "marker",
             Tool::Text => "text",
+            Tool::Pointer => "pointer",
         }
     }
 }
 
 /// Os ícones da barra (traço, grade 24).
-const ICONS: [(&str, &str); 13] = [
+const ICONS: [(&str, &str); 14] = [
     ("shot-pen", "M21.17 6.81a2.82 2.82 0 0 0-3.99-3.99L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.62l4.35-1.32a2 2 0 0 0 .83-.5z"),
     ("shot-line", "M5 19L19 5"),
     ("shot-arrow", "M5 19L19 5 M9 5h10v10"),
     ("shot-rect", "M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z"),
     ("shot-marker", "M9 11l-6 6v3h9l3-3 M22 12l-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"),
     ("shot-text", "M4 7V4h16v3 M9 20h6 M12 4v16"),
+    ("shot-pointer", "M5 3l5.5 17 2.6-7.2 7.2-2.6z"),
     ("shot-undo", "M9 14L4 9l5-5 M4 9h10.5a5.5 5.5 0 0 1 0 11H11"),
     ("shot-copy", "M10 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2z M4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2"),
     ("shot-save", "M5 3h11l5 5v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z M17 21v-8H7v8 M7 3v5h8"),
@@ -188,6 +197,13 @@ enum ShotButton {
     Color(usize),
     /// ...ou a faixa de matizes (a cor sai do ponto clicado ou arrastado).
     Hue,
+    /// Com o Ponteiro, no lugar da cor: o ponteiro atual; abre (ou fecha) o seletor dos
+    /// ponteiros...
+    PointerMenu,
+    /// ...e um deles ([`pt::KINDS`], o índice)...
+    PointerKind(usize),
+    /// ...e, embaixo deles, "Meus cursores do Windows" (liga e desliga).
+    PointerOwn,
     /// − e + do tamanho (a espessura ou a fonte), e o número entre eles (só a dica).
     Smaller,
     Size,
@@ -267,6 +283,13 @@ struct State {
     width: f32,
     font_size: f32,
     text_style: i32,
+    /// O Ponteiro: qual, o tamanho (px), o giro (graus) e onde a prévia está (o mouse).
+    pointer_kind: CursorKind,
+    pointer_size: f32,
+    pointer_angle: f32,
+    /// Os cursores do esquema do Windows do usuário, não o desenho padrão.
+    pointer_own: bool,
+    pointer_at: Option<PointF>,
     prefs: bool,
     /// O texto sendo digitado (o Memo com o foco).
     typing: Option<ComponentId>,
@@ -430,6 +453,8 @@ fn reset(s: &mut State) {
     s.cursor = "crosshair";
     s.exporting = false;
     s.esc_down = false;
+    s.pointer_at = None;
+    pt::reload_own();
     if !s.prefs {
         load_prefs(s);
     }
@@ -442,6 +467,10 @@ fn load_prefs(s: &mut State) {
     s.width = num("shotWidth", an::WIDTH_DEFAULT, an::WIDTH_MIN, an::WIDTH_MAX);
     s.font_size = num("shotFontSize", an::SIZE_DEFAULT, an::SIZE_MIN, an::SIZE_MAX);
     s.text_style = config::get_config_int("shotTextStyle", 0) & 7;
+    s.pointer_kind = CursorKind::from_key(config::get_config_str("shotPointer", "").trim()).unwrap_or_default();
+    s.pointer_size = num("shotPointerSize", pt::SIZE_DEFAULT, pt::SIZE_MIN, pt::SIZE_MAX);
+    s.pointer_own = config::get_config_int("shotPointerOwn", 1) != 0;
+    s.pointer_angle = pt::normalize_angle((num("shotPointerAngle", 0.0, -360.0, 360.0) / pt::ANGLE_STEP).round() * pt::ANGLE_STEP);
     s.color = u32::from_str_radix(config::get_config_str("shotColor", "").trim(), 16).unwrap_or(an::COLOR);
     s.tool = match config::get_config_str("shotTool", "").as_str() {
         "none" => None,
@@ -456,10 +485,21 @@ fn save_prefs(s: &State) {
         return;
     }
     let tool = s.tool.map_or("none", Tool::key);
-    for (key, value) in [("shotWidth", s.width.to_string()), ("shotFontSize", s.font_size.to_string()), ("shotColor", format!("{:08X}", s.color)), ("shotTool", tool.to_string())] {
+    for (key, value) in [
+        ("shotWidth", s.width.to_string()),
+        ("shotFontSize", s.font_size.to_string()),
+        ("shotColor", format!("{:08X}", s.color)),
+        ("shotTool", tool.to_string()),
+        ("shotPointer", s.pointer_kind.key().to_string()),
+        ("shotPointerSize", s.pointer_size.to_string()),
+        ("shotPointerAngle", s.pointer_angle.to_string()),
+    ] {
         if config::get_config_str(key, "") != value {
             config::set_config_str(key, &value);
         }
+    }
+    if config::get_config_int("shotPointerOwn", 1) != i32::from(s.pointer_own) {
+        config::set_config_int("shotPointerOwn", i32::from(s.pointer_own));
     }
     if config::get_config_int("shotTextStyle", 0) != s.text_style {
         config::set_config_int("shotTextStyle", s.text_style);
@@ -590,6 +630,7 @@ fn size_label(s: &State) -> String {
     let size = match s.typing.and_then(|m| text_of(s, m)) {
         Some(t) => t.size,
         None if s.tool == Some(Tool::Text) => s.font_size,
+        None if s.tool == Some(Tool::Pointer) => s.pointer_size,
         None => s.width,
     };
     format!("{size:.0} px")
@@ -607,10 +648,12 @@ fn layout_bar(s: &State) -> Option<Bar> {
         B(ShotButton, f32),
         Sep,
     }
+    let pointer = s.tool == Some(Tool::Pointer);
     let mut items: Vec<It> = TOOLS.iter().map(|t| It::B(ShotButton::Tool(*t), h)).collect();
     items.extend([
         It::Sep,
-        It::B(ShotButton::ColorMenu, h + sx(k, 12.0)),
+        // O Ponteiro não tem cor (é o do Windows): no lugar dela, qual ponteiro.
+        It::B(if pointer { ShotButton::PointerMenu } else { ShotButton::ColorMenu }, h + sx(k, 12.0)),
         It::B(ShotButton::Smaller, sx(k, 24.0)),
         // Largura fixa (a do maior número): a barra não muda de tamanho com a roda.
         It::B(ShotButton::Size, sx(k, 46.0)),
@@ -648,7 +691,22 @@ fn layout_bar(s: &State) -> Option<Bar> {
     let mut buttons: Vec<(ShotButton, RectF)> = rel.into_iter().map(|(b, x, w)| (b, RectF::new(bx + x, by + gap, w, h))).collect();
     let seps = seps.into_iter().map(|x| bx + x).collect();
     let mut picker = None;
-    if s.picker {
+    if s.picker && pointer {
+        // Os ponteiros, em duas linhas de sete, e embaixo "Meus cursores do Windows".
+        let (sw, g, p, cols, own_h) = (sx(k, 32.0), sx(k, 4.0), sx(k, 8.0), 7usize, sx(k, 28.0));
+        let rows = pt::KINDS.len().div_ceil(cols) as f32;
+        let pw = 2.0 * p + cols as f32 * sw + (cols as f32 - 1.0) * g;
+        let ph = 2.0 * p + rows * sw + (rows - 1.0) * g + g + own_h;
+        let anchor = buttons.iter().find(|(b, _)| *b == ShotButton::PointerMenu).map_or(rect, |(_, r)| *r);
+        let px = anchor.x.clamp(0.0, (cw - pw).max(0.0));
+        let py = if rect.bottom() + g + ph <= ch { rect.bottom() + g } else { rect.y - g - ph };
+        for i in 0..pt::KINDS.len() {
+            let (row, col) = ((i / cols) as f32, (i % cols) as f32);
+            buttons.push((ShotButton::PointerKind(i), RectF::new(px + p + col * (sw + g), py + p + row * (sw + g), sw, sw)));
+        }
+        buttons.push((ShotButton::PointerOwn, RectF::new(px + p, py + p + rows * (sw + g), pw - 2.0 * p, own_h)));
+        picker = Some(RectF::new(px, py, pw, ph));
+    } else if s.picker {
         // Duas linhas de seis cores e a faixa de matizes embaixo.
         let (sw, g, p, hue_h, cols) = (sx(k, 22.0), sx(k, 6.0), sx(k, 8.0), sx(k, 18.0), 6usize);
         let pw = 2.0 * p + cols as f32 * sw + (cols as f32 - 1.0) * g;
@@ -678,11 +736,15 @@ fn tip_key(s: &State, b: ShotButton) -> Option<&'static str> {
         ShotButton::Tool(Tool::Rect) => "Retângulo",
         ShotButton::Tool(Tool::Marker) => "Marca-texto",
         ShotButton::Tool(Tool::Text) => "Texto",
+        ShotButton::Tool(Tool::Pointer) => "Ponteiro do mouse",
+        ShotButton::PointerMenu => "Qual ponteiro",
         ShotButton::Undo => "Desfazer (Ctrl+Z)",
         ShotButton::ColorMenu => "Cor",
         ShotButton::Smaller | ShotButton::Size | ShotButton::Bigger => {
             if sizing_text(s) {
                 "Tamanho da fonte (roda do mouse)"
+            } else if s.tool == Some(Tool::Pointer) {
+                "Tamanho (roda do mouse); Shift+roda gira"
             } else {
                 "Espessura (roda do mouse)"
             }
@@ -690,7 +752,7 @@ fn tip_key(s: &State, b: ShotButton) -> Option<&'static str> {
         ShotButton::Cancel => "Cancelar (Esc)",
         ShotButton::Copy => "Copiar (Ctrl+C)",
         ShotButton::Save => "Salvar (Enter)",
-        ShotButton::Color(_) | ShotButton::Hue => return None,
+        ShotButton::Color(_) | ShotButton::Hue | ShotButton::PointerKind(_) | ShotButton::PointerOwn => return None,
     })
 }
 
@@ -901,6 +963,10 @@ fn paint_stage(canvas: &mut dyn Canvas, ctx: &PaintCtx<'_>) {
         if let Some(k) = &s.stroke {
             an::draw(canvas, &an::Mark::Stroke(k.clone()));
         }
+        // A prévia do Ponteiro, onde o mouse está (o clique a põe; não vai para o print).
+        if let Some(p) = preview(&s).filter(|_| !s.exporting) {
+            pt::draw(canvas, &p);
+        }
         canvas.restore();
         if s.exporting {
             return;
@@ -963,7 +1029,9 @@ fn paint_bar(canvas: &mut dyn Canvas, ctx: &PaintCtx<'_>) {
             let bg = match *b {
                 ShotButton::Tool(t) if s.tool == Some(t) => Some(GREEN_SOFT),
                 ShotButton::Save => Some(if hov { GREEN_HOVER } else { GREEN }),
-                ShotButton::ColorMenu if s.picker => Some(HOVER_BG),
+                ShotButton::ColorMenu | ShotButton::PointerMenu if s.picker => Some(HOVER_BG),
+                ShotButton::PointerKind(i) if pt::KINDS[i] == s.pointer_kind => Some(GREEN_SOFT),
+                ShotButton::PointerOwn if hov => Some(HOVER_BG),
                 ShotButton::Color(_) | ShotButton::Hue | ShotButton::Size => None,
                 _ if hov => Some(HOVER_BG),
                 _ => None,
@@ -998,6 +1066,32 @@ fn paint_bar(canvas: &mut dyn Canvas, ctx: &PaintCtx<'_>) {
                     let cx = (sw.right() + r.right()) / 2.0;
                     ctx.draw_icon(canvas, "shot-caret", RectF::new(cx - cs / 2.0, r.center().y - cs / 2.0, cs, cs), an::color(0xFFDD_DDDD));
                 }
+                ShotButton::PointerMenu => {
+                    // O ponteiro atual e o ▾ do seletor.
+                    let m = sx(k, 6.0);
+                    let side = r.height - 2.0 * m;
+                    let sw = RectF::new(r.x + m, r.y + m, side, side);
+                    pt::draw_in(canvas, s.pointer_kind, s.pointer_own, sw);
+                    let cs = sx(k, 12.0);
+                    let cx = (sw.right() + r.right()) / 2.0;
+                    ctx.draw_icon(canvas, "shot-caret", RectF::new(cx - cs / 2.0, r.center().y - cs / 2.0, cs, cs), an::color(0xFFDD_DDDD));
+                }
+                ShotButton::PointerKind(i) => pt::draw_in(canvas, pt::KINDS[i], s.pointer_own, r.inflate(-sx(k, 5.0))),
+                ShotButton::PointerOwn => {
+                    // A caixinha (marcada: verde com o ✓) e o nome.
+                    let side = sx(k, 14.0);
+                    let bx = RectF::new(r.x + sx(k, 6.0), r.center().y - side / 2.0, side, side);
+                    if s.pointer_own {
+                        canvas.fill_rect(bx, sx(k, 3.0), &solid(GREEN));
+                        let mut tick = Path::new();
+                        tick.move_to(bx.x + side * 0.22, bx.y + side * 0.52).line_to(bx.x + side * 0.42, bx.y + side * 0.72).line_to(bx.x + side * 0.78, bx.y + side * 0.3);
+                        canvas.stroke_path(&tick, &aylis::prelude::Stroke::new(Color::WHITE, sx(k, 2.0)));
+                    } else {
+                        canvas.stroke_rect(bx.inflate(-0.5), sx(k, 3.0), &aylis::prelude::Stroke::new(an::color(0xFFA0_A0A0), 1.0));
+                    }
+                    let tr = RectF::new(bx.right() + sx(k, 8.0), r.y, r.right() - bx.right() - sx(k, 8.0), r.height);
+                    canvas.draw_text(&lang::tr("Meus cursores do Windows"), tr, &text_style(sx(k, 13.0), 0xFFDD_DDDD, TextAlign::Leading));
+                }
                 ShotButton::Size => canvas.draw_text(&size, *r, &text_style(sx(k, 13.0), 0xFFDD_DDDD, TextAlign::Center)),
                 ShotButton::Color(i) => {
                     // A escolhida com moldura branca; as outras, um fio cinza.
@@ -1016,6 +1110,27 @@ fn paint_bar(canvas: &mut dyn Canvas, ctx: &PaintCtx<'_>) {
         }
         canvas.restore();
     });
+}
+
+/// O ponteiro que o clique poria agora (a prévia sob o mouse), com o Ponteiro na área.
+fn preview(s: &State) -> Option<pt::Pointer> {
+    let at = s.pointer_at.filter(|_| s.editing && s.tool == Some(Tool::Pointer))?;
+    Some(pt::Pointer { x: at.x, y: at.y, kind: s.pointer_kind, size: s.pointer_size, angle: s.pointer_angle, own: s.pointer_own })
+}
+
+/// A prévia do Ponteiro vai para `at` (`None`: some): repinta onde ela estava e onde fica.
+fn move_preview(ui: &mut Ui, at: Option<PointF>) {
+    let (old, new) = with(|s| {
+        let old = preview(s).map(|p| p.bounds());
+        s.pointer_at = at;
+        (old, preview(s).map(|p| p.bounds()))
+    });
+    if old == new {
+        return;
+    }
+    for r in old.into_iter().chain(new) {
+        damage_stage_part(ui, r);
+    }
 }
 
 /// O arrasto `a` como marca da ferramenta `tool`.
@@ -1195,13 +1310,44 @@ fn undo(ui: &mut Ui) {
 
 /// Os dentes da roda (o touchpad manda frações: conta 1).
 fn wheel_notches(e: &WheelEvent) -> i32 {
-    let d = e.delta.y / WHEEL_LINE;
+    notches(e.delta.y)
+}
+
+fn notches(delta: f32) -> i32 {
+    let d = delta / WHEEL_LINE;
     if d.abs() >= 1.0 {
         d.round() as i32
-    } else if e.delta.y == 0.0 {
+    } else if delta == 0.0 {
         0
     } else {
-        e.delta.y.signum() as i32
+        delta.signum() as i32
+    }
+}
+
+/// A roda no palco e na barra: com o Ponteiro, o Shift+roda gira o ponteiro (o Windows
+/// manda o Shift+roda na vertical; um mouse com roda lateral, na horizontal); o resto,
+/// [`wheel_steps`].
+fn wheel(ui: &mut Ui, e: &WheelEvent) {
+    if e.modifiers.shift && with(|s| s.tool == Some(Tool::Pointer) && s.typing.is_none()) {
+        let n = if e.delta.y != 0.0 { notches(e.delta.y) } else { notches(e.delta.x) };
+        rotate_pointer(ui, n);
+        return;
+    }
+    wheel_steps(ui, wheel_notches(e));
+}
+
+/// Gira o ponteiro [`pt::ANGLE_STEP`] graus por dente: a roda para baixo, no sentido horário.
+fn rotate_pointer(ui: &mut Ui, steps: i32) {
+    if steps == 0 {
+        return;
+    }
+    let (old, new) = with(|s| {
+        let old = preview(s).map(|p| p.bounds());
+        s.pointer_angle = pt::normalize_angle(s.pointer_angle - steps as f32 * pt::ANGLE_STEP);
+        (old, preview(s).map(|p| p.bounds()))
+    });
+    for r in old.into_iter().chain(new) {
+        damage_stage_part(ui, r);
     }
 }
 
@@ -1221,13 +1367,16 @@ fn wheel_steps(ui: &mut Ui, steps: i32) {
         } else if s.tool == Some(Tool::Text) && s.drawing.is_none() && s.stroke.is_none() {
             s.font_size = (s.font_size + steps as f32 * an::SIZE_STEP).clamp(an::SIZE_MIN, an::SIZE_MAX);
             Some(None)
+        } else if s.tool == Some(Tool::Pointer) {
+            s.pointer_size = (s.pointer_size + steps as f32 * pt::SIZE_STEP).clamp(pt::SIZE_MIN, pt::SIZE_MAX);
+            Some(None)
         } else {
             None
         }
     });
     match text {
         Some(Some(t)) => style_memo(ui, &t),
-        Some(None) => {}
+        Some(None) => damage_stage(ui),
         None => {
             with(|s| {
                 s.width = (s.width + steps as f32).clamp(an::WIDTH_MIN, an::WIDTH_MAX);
@@ -1253,12 +1402,29 @@ fn run_button(ui: &mut Ui, b: ShotButton, p: PointF) {
         ShotButton::Tool(t) => {
             // A ativa de novo: solta (sem ferramenta, arrastar dentro move a área).
             end_typing(ui);
-            with(|s| s.tool = if s.tool == Some(t) { None } else { Some(t) });
+            with(|s| {
+                s.tool = if s.tool == Some(t) { None } else { Some(t) };
+                s.picker = false;
+            });
+            damage_stage(ui);
             refresh_bar(ui);
         }
         ShotButton::Undo => undo(ui),
-        ShotButton::ColorMenu => {
+        ShotButton::ColorMenu | ShotButton::PointerMenu => {
             with(|s| s.picker = !s.picker);
+            refresh_bar(ui);
+        }
+        ShotButton::PointerKind(i) => {
+            with(|s| {
+                s.picker = false;
+                s.pointer_kind = pt::KINDS[i];
+            });
+            refresh_bar(ui);
+        }
+        // Troca o desenho e deixa o seletor aberto (para ver os ponteiros como ficam).
+        ShotButton::PointerOwn => {
+            with(|s| s.pointer_own = !s.pointer_own);
+            damage_stage(ui);
             refresh_bar(ui);
         }
         ShotButton::Color(i) => {
@@ -1318,6 +1484,17 @@ fn stage_down(ui: &mut Ui, e: &PointerEvent) {
                 new_text(ui, p);
                 return;
             }
+            // O Ponteiro: o clique o põe ali (o ponto quente no clique), como a prévia mostra.
+            Some(Tool::Pointer) => {
+                end_typing(ui);
+                let mark = with(|s| {
+                    let p = pt::Pointer { x, y, kind: s.pointer_kind, size: s.pointer_size, angle: s.pointer_angle, own: s.pointer_own };
+                    s.items.push(Item::Mark(an::Mark::Pointer(p)));
+                    p
+                });
+                damage_stage_part(ui, mark.bounds());
+                return;
+            }
             // O lápis e o marca-texto: o traço segue o mouse até soltar.
             Some(t) if t.freehand() => {
                 end_typing(ui);
@@ -1354,6 +1531,8 @@ fn cursor_at(p: PointF) -> &'static str {
         match (r.contains(p), s.tool) {
             (true, None) => "move",
             (true, Some(Tool::Text)) => "text",
+            // A prévia é o cursor.
+            (true, Some(Tool::Pointer)) => "none",
             _ => "crosshair",
         }
     })
@@ -1405,6 +1584,9 @@ fn stage_move(ui: &mut Ui, e: &PointerEvent) {
         set_selection(ui, Some(RectF::from_points(a, p)));
         return;
     }
+    // A prévia do Ponteiro segue o mouse dentro da área (fora dela e nas alças, some).
+    let inside = with(|s| s.tool == Some(Tool::Pointer) && s.sel.filter(|_| s.editing).is_some_and(|r| r.contains(p) && handle_at(r, p, s.k).is_none()));
+    move_preview(ui, inside.then_some(p));
     set_cursor(ui, cursor_at(p));
 }
 
@@ -1483,10 +1665,10 @@ fn bar_down(ui: &mut Ui, e: &PointerEvent) {
     // Seletor aberto e um botão da barra: fecha ele e o botão funciona (menos o da cor,
     // que era o que fechava).
     let picker = with(|s| s.picker);
-    if picker && !matches!(b, ShotButton::Color(_) | ShotButton::Hue) {
+    if picker && !matches!(b, ShotButton::Color(_) | ShotButton::Hue | ShotButton::PointerKind(_) | ShotButton::PointerOwn) {
         with(|s| s.picker = false);
         refresh_bar(ui);
-        if b == ShotButton::ColorMenu {
+        if matches!(b, ShotButton::ColorMenu | ShotButton::PointerMenu) {
             return;
         }
     }
@@ -1570,10 +1752,12 @@ fn wire(ui: &mut Ui, f: &crate::generated::FrmPrintComponents) {
     for id in [stage, bar] {
         ui.on(id, "on_wheel", |ui, _, args| {
             if let EventArgs::Wheel(e) = args {
-                wheel_steps(ui, wheel_notches(e));
+                wheel(ui, e);
             }
         });
     }
+    // O mouse saiu do palco (para a barra, um texto ou fora da tela): a prévia do Ponteiro some.
+    ui.on(stage, "on_pointer_leave", |ui, _, _| move_preview(ui, None));
     ui.on(bar, "on_pointer_down", |ui, _, args| {
         if let EventArgs::Pointer(e) = args {
             bar_down(ui, e);

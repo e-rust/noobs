@@ -123,6 +123,8 @@ modulos! {
     screenshot,
     print_key,
     annotate,
+    pointer,
+    system_cursor,
     print_editor,
     window_watch,
 }

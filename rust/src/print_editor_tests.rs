@@ -533,3 +533,78 @@ fn abre_com_a_ultima_area() {
     let _e = Ed::open_at(Some(AreaRect { x: -1920 + 1100, y: 150, w: 320, h: 240 }));
     assert!(with(|s| !s.editing && s.sel.is_none()), "fora do form: a seleção começa vazia");
 }
+
+/// O Ponteiro: a prévia segue o mouse na área (e o cursor some), a roda muda o tamanho, o
+/// Shift+roda gira de 15 em 15°, o seletor troca o ponteiro e o clique o põe com o ponto quente
+/// no clique. Vai para a imagem (branco e preto sobre o cinza), o Ctrl+Z tira, e a escolha
+/// fica no config.
+#[test]
+fn ponteiro_do_mouse() {
+    let _t = crate::testkit::begin();
+    let mut e = Ed::open();
+    e.drag((100.0, 100.0), (500.0, 400.0));
+    e.button(ShotButton::Tool(Tool::Pointer));
+    let bar = with(|s| s.bar.clone()).unwrap();
+    assert!(bar.button(ShotButton::PointerMenu).is_some() && bar.button(ShotButton::ColorMenu).is_none(), "sem cor: qual ponteiro");
+    assert_eq!(with(|s| (s.pointer_kind, s.pointer_size, s.pointer_angle, s.pointer_own)), (CursorKind::Arrow, pt::SIZE_DEFAULT, 0.0, true), "com os cursores do usuário");
+    // O desenho padrão (os pixels conferidos embaixo são os dele).
+    e.button(ShotButton::PointerMenu);
+    e.button(ShotButton::PointerOwn);
+    assert_eq!(with(|s| (s.pointer_own, s.picker)), (false, true), "troca e o seletor fica aberto");
+    e.button(ShotButton::PointerMenu);
+
+    // A prévia no mouse, dentro da área; fora, some.
+    e.mv(200.0, 200.0);
+    assert_eq!(with(|s| s.pointer_at), Some(PointF::new(200.0, 200.0)));
+    assert_eq!(with(|s| s.cursor), "none", "a prévia é o cursor");
+    e.mv(700.0, 600.0);
+    assert!(with(|s| preview(s)).is_none());
+
+    // A roda: o tamanho; o Shift+roda: o giro (para baixo, no sentido horário).
+    e.wheel(2);
+    assert_eq!(with(|s| s.pointer_size), pt::SIZE_DEFAULT + 2.0 * pt::SIZE_STEP);
+    let at = PointF::new(300.0, 250.0);
+    let shift = Modifiers { shift: true, ..Default::default() };
+    e.h.ui.wheel(e.form, WheelEvent { position: at, delta: PointF::new(0.0, -3.0 * WHEEL_LINE), modifiers: shift, lines: true, ..Default::default() });
+    e.h.settle();
+    assert_eq!(with(|s| (s.pointer_angle, s.pointer_size)), (45.0, 40.0), "o Shift+roda gira e não muda o tamanho");
+    e.h.ui.wheel(e.form, WheelEvent { position: at, delta: PointF::new(WHEEL_LINE, 0.0), modifiers: shift, lines: true, ..Default::default() });
+    e.h.settle();
+    assert_eq!(with(|s| s.pointer_angle), 30.0, "a roda lateral também gira");
+
+    // O seletor: a mão.
+    e.button(ShotButton::PointerMenu);
+    assert!(with(|s| s.picker));
+    e.button(ShotButton::PointerKind(1));
+    assert_eq!(with(|s| (s.pointer_kind, s.picker)), (CursorKind::Hand, false));
+
+    e.click(300.0, 250.0);
+    assert_eq!(e.marks(), vec![an::Mark::Pointer(pt::Pointer { x: 300.0, y: 250.0, kind: CursorKind::Hand, size: 40.0, angle: 30.0, own: false })]);
+    e.ctrl('z');
+    assert!(e.marks().is_empty(), "o Ctrl+Z tira");
+
+    // Sem girar, a seta: na imagem, o contorno preto e o miolo branco logo abaixo da ponta.
+    e.button(ShotButton::PointerMenu);
+    e.button(ShotButton::PointerKind(0));
+    e.wheel(-2);
+    for _ in 0..2 {
+        e.h.ui.wheel(e.form, WheelEvent { position: at, delta: PointF::new(0.0, WHEEL_LINE), modifiers: shift, lines: true, ..Default::default() });
+    }
+    e.h.settle();
+    assert_eq!(with(|s| (s.pointer_angle, s.pointer_size)), (0.0, 32.0));
+    e.click(200.0, 200.0);
+    e.key(Key::Enter);
+    let done = take_done();
+    let Some(Some(d)) = done.first() else { panic!("salvo: {done:?}") };
+    // (200, 200) do form é (100, 100) da imagem. Dentro da seta (x 1..11, y 3..15), branco;
+    // à esquerda da ponta, o cinza do print.
+    assert_eq!(px(d, 103, 110), (255, 255, 255), "o miolo branco");
+    assert_eq!(px(d, 95, 110), (GRAY, GRAY, GRAY), "fora da seta");
+    let edge = px(d, 99, 110);
+    assert!(edge.0 < 60, "o contorno preto: {edge:?}");
+
+    // A escolha fica no config.
+    with(|s| *s = State::default());
+    with(reset);
+    assert_eq!(with(|s| (s.tool, s.pointer_kind, s.pointer_size, s.pointer_angle, s.pointer_own)), (Some(Tool::Pointer), CursorKind::Arrow, 32.0, 0.0, false));
+}
