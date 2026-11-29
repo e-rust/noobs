@@ -28,6 +28,7 @@ use super::encode::{AudioEncoder, AvAacEncoder, AvVideoEncoder, StreamInfo, Vide
 use super::gpu::{Compositor, Device, Nv12Converter, Rect};
 use super::mixer::{block_start_ns, AudioMixer, MixInput, BLOCK_FRAMES, MIX_DELAY_NS};
 use super::motion::{Mask, MotionDetector};
+use super::priority::{MmcssThread, ProcessBoost};
 use super::router::{Cmd, FileDone, Msg, Router, RouterStats};
 use super::layout::fit_inside;
 use super::video::{VideoSource, WgcSource, WgcTarget};
@@ -172,6 +173,8 @@ pub struct Session {
     audio: Option<JoinHandle<()>>,
     writer: Option<JoinHandle<()>>,
     path: String,
+    /// Por último: a prioridade só volta ao normal depois que as threads pararam.
+    _boost: ProcessBoost,
 }
 
 /// Mensagem de largada pras threads de captura.
@@ -184,6 +187,8 @@ impl Session {
     /// Monta tudo e começa. Volta quando a captura começou; erro de montagem
     /// (fonte, encoder, arquivo) volta aqui e nada fica rodando.
     pub fn start(cfg: SessionConfig) -> Result<Self, String> {
+        // Antes de montar: o dispositivo e o encoder já nascem com a prioridade alta.
+        let boost = ProcessBoost::acquire();
         let ctl = Arc::new(Control { stop: AtomicBool::new(false), force_key: Arc::new(AtomicBool::new(false)), stop_ns: AtomicU64::new(u64::MAX), error: Mutex::new(None) });
         let stats = Arc::new(Stats::default());
         let placements: Placements = Arc::new(Mutex::new(cfg.sources.iter().map(|s| (s.crop, s.dest)).collect()));
@@ -287,7 +292,7 @@ impl Session {
         });
         let _ = vgo_tx.send(Some(Go { start_ns, tx: tx.clone() }));
         log!("Captura: sessao {}x{} @{} fps, {} fonte(s) de video, {} de audio → {}", cfg.width, cfg.height, cfg.fps, cfg.sources.len(), audio_sources.len(), cfg.output_path);
-        Ok(Self { ctl, stats, router: router_stats, tx: Some(tx), start_ns, placements, motion_area, audio_sources, video: Some(video), audio: audio.flatten(), writer: Some(writer), path: cfg.output_path })
+        Ok(Self { ctl, stats, router: router_stats, tx: Some(tx), start_ns, placements, motion_area, audio_sources, video: Some(video), audio: audio.flatten(), writer: Some(writer), path: cfg.output_path, _boost: boost })
     }
 
     fn cmd<T>(&self, make: impl FnOnce(Sender<Result<T, String>>) -> Cmd) -> Result<T, String> {
@@ -486,6 +491,7 @@ fn cursor_mask(pos: (i32, i32), area: (i32, i32, i32, i32), cw: u32, ch: u32) ->
 }
 
 fn run_video(cfg: &SessionConfig, p: &mut VideoParts, go: Go, placements: &Placements, motion_area: &MotionArea, ctl: &Control, stats: &Stats) {
+    let _mmcss = MmcssThread::join("Capture");
     let mut grid = FrameGrid::starting_at(cfg.fps, go.start_ns);
     let mut packets = Vec::new();
     let mut last_cursor: Option<(i32, i32)> = None;
@@ -558,6 +564,7 @@ fn run_video(cfg: &SessionConfig, p: &mut VideoParts, go: Go, placements: &Place
 // ---------------------------------------------------------------------------
 
 fn audio_thread(mut mixer: AudioMixer, mut encoders: Vec<Box<dyn AudioEncoder>>, start_ns: u64, tx: PacketTx, ctl: Arc<Control>, stats: Arc<Stats>) {
+    let _mmcss = MmcssThread::join("Pro Audio");
     let sleeper = Sleeper::new();
     let mut out: Vec<Vec<f32>> = vec![Vec::new(); mixer.track_count()];
     let mut packets = Vec::new();

@@ -11,6 +11,7 @@
 //! - `encode`: `VideoEncoder`/`AudioEncoder` sobre o libavcodec;
 //! - `sink`: saídas (`PacketSink`) — MKV;
 //! - `output`: decisões puras do buffer (fila, corte) e da pausa;
+//! - `priority`: a captura antes dos outros processos (CPU, GPU, MMCSS);
 //! - `router`: o gravador — gravação, buffer e trechos salvos;
 //! - `pipeline`: a `Session`, que só liga as peças numa thread de vídeo.
 
@@ -24,6 +25,7 @@ pub mod mixer;
 pub mod motion;
 pub mod output;
 pub mod pipeline;
+pub mod priority;
 pub mod router;
 pub mod sink;
 pub mod video;

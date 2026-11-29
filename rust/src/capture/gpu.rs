@@ -51,6 +51,8 @@ impl Device {
                 let _ = mt.SetMultithreadProtected(true);
             }
         }
+        // A captura antes dos outros processos na fila da GPU.
+        super::priority::boost_device(&device);
         Ok(Self { device, ctx })
     }
 

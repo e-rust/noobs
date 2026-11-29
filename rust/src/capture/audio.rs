@@ -392,6 +392,7 @@ fn capture_thread(name: &str, device: AudioDevice, sh: Arc<Shared>, ready: std::
         Ok(o) => {
             log!("Captura: audio \"{name}\" ({device:?}) aberto.");
             let _ = ready.send(Ok(()));
+            let _mmcss = super::priority::MmcssThread::join("Pro Audio");
             let mut buf: Vec<f32> = Vec::new();
             while !sh.stop.load(Ordering::SeqCst) {
                 if let Err(e) = drain(&o, &sh, &mut buf) {
