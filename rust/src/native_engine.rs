@@ -288,6 +288,14 @@ impl NativeEngine {
         self.fps = fps;
         self.layout = RecordingLayout { canvas_w: cw as i32, canvas_h: ch as i32, regions };
         log!("Motor proprio: {}x{} @{fps} fps, {} fonte(s) de video, {} de audio, encoder {codec} crf {crf}", cw, ch, sources.len(), mutes.len());
+        // O que entra no áudio, fonte a fonte: o desmarcado abre mudo, e sem esta linha o log
+        // só mostrava quantas abriram.
+        if let Some(a) = &audio {
+            let profile = if auto_profile { "automatica" } else { "manual" };
+            for line in audio_source_lines(&a.inputs, &mutes, &a.track_titles) {
+                log!("Motor proprio: audio ({profile}) {line}");
+            }
+        }
         let cfg = SessionConfig {
             width: cw,
             height: ch,
@@ -317,6 +325,30 @@ impl NativeEngine {
             std::thread::spawn(move || drop(s));
         }
     }
+}
+
+/// Uma linha por fonte de áudio: o nome, mudo ou não, e as faixas do MKV (contadas de 1, como
+/// os players mostram: 1 = a mistura). O som do app não tem mudo (fica de fora de `mutes`).
+fn audio_source_lines(inputs: &[AudioInputSpec], mutes: &[(String, bool)], titles: &[String]) -> Vec<String> {
+    inputs
+        .iter()
+        .map(|i| {
+            let muted = mutes.iter().any(|(n, m)| *m && *n == i.name);
+            let name = i.name.strip_prefix(PREFIX).unwrap_or(&i.name);
+            if muted {
+                return format!("\"{name}\": MUDO (desmarcado) — fora da gravacao");
+            }
+            let tracks: Vec<String> = i
+                .tracks
+                .iter()
+                .map(|&t| match titles.get(t) {
+                    Some(title) if t > 0 => format!("{} \"{title}\"", t + 1),
+                    _ => format!("{} (mistura)", t + 1),
+                })
+                .collect();
+            format!("\"{name}\": gravando nas faixas {}", tracks.join(", "))
+        })
+        .collect()
 }
 
 /// `HWND` da janela gravada: o Bridge passa o `"título:classe:exe"`; a
@@ -606,5 +638,28 @@ impl CaptureEngine for NativeEngine {
         if let Some(s) = &self.session {
             s.set_replay_limits(max_sec.max(1) as u32, max_mb.max(1) as u32);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// O microfone grava na mistura e na faixa dele; o alto-falante desmarcado sai como MUDO.
+    #[test]
+    fn linhas_das_fontes_de_audio() {
+        let inputs = vec![
+            AudioInputSpec { name: "NoOBS Mic - Headset".into(), device: AudioDevice::Input("m".into()), tracks: vec![0, 1] },
+            AudioInputSpec { name: "NoOBS Out - Fone".into(), device: AudioDevice::Output("o".into()), tracks: vec![0] },
+        ];
+        let mutes = vec![("NoOBS Mic - Headset".to_string(), false), ("NoOBS Out - Fone".to_string(), true)];
+        let titles = vec!["Mix".to_string(), "Headset".to_string()];
+        assert_eq!(
+            audio_source_lines(&inputs, &mutes, &titles),
+            vec![
+                "\"Mic - Headset\": gravando nas faixas 1 (mistura), 2 \"Headset\"".to_string(),
+                "\"Out - Fone\": MUDO (desmarcado) — fora da gravacao".to_string(),
+            ]
+        );
     }
 }
