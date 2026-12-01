@@ -10,7 +10,7 @@
 //!   { "mode": "area",   "hotkey": "Ctrl+Pause/Break", "area": { "x": -1683, "y": 1114, "w": 642, "h": 465 }, "timelapse": true, "delaySec": 3 },
 //!   { "mode": "area",   "hotkey": "Ctrl+Alt+Pause/Break", "area": null },
 //!   { "mode": "screenshot", "hotkey": "Ctrl+Shift+F8", "target": "select" },
-//!   { "mode": "screenshot", "hotkey": "Ctrl+Shift+F9", "target": "monitor" }
+//!   { "mode": "screenshot", "hotkey": "Ctrl+Shift+F9", "target": "monitor", "openViewer": true }
 //! ]
 //! ```
 //!
@@ -20,7 +20,8 @@
 //!   Timelapse do "Capturar... → Área"); `replay` salva o trecho do buffer.
 //! * `screenshot` tira um print (PNG) do que o `target` diz ([`ShotTarget`]):
 //!   a seleção na hora, a área salva em `area` ou o monitor onde está o
-//!   mouse. Não mexe na gravação nem na contagem.
+//!   mouse. Não mexe na gravação nem na contagem. `openViewer`: salvo, o print abre
+//!   no visualizador do NoOBS.
 //! * `delaySec` (0..[`DELAY_MAX`]) vale pros três modos de gravação.
 //! * Sem tempo máximo: a gravação para pelo mesmo atalho (ou qualquer outro de
 //!   gravação), como sempre.
@@ -144,11 +145,13 @@ pub struct Item {
     /// `screenshot` com a seleção na hora: o editor já abre com a área do último print
     /// (salvo ou copiado) escolhida.
     pub last_area: bool,
+    /// `screenshot`: salvo, o print abre no visualizador do NoOBS.
+    pub open_viewer: bool,
 }
 
 impl Item {
     pub fn new(mode: Mode, hotkey: &str) -> Item {
-        Item { mode, hotkey: normalize(hotkey), title: String::new(), app_audio: false, area: None, timelapse: false, delay_sec: 0, target: ShotTarget::default(), last_area: false }
+        Item { mode, hotkey: normalize(hotkey), title: String::new(), app_audio: false, area: None, timelapse: false, delay_sec: 0, target: ShotTarget::default(), last_area: false, open_viewer: false }
     }
 }
 
@@ -203,6 +206,7 @@ pub fn item_from_json(v: &Value) -> Option<Item> {
         timelapse: mode == Mode::Area && v.get("timelapse").and_then(Value::as_bool).unwrap_or(false),
         delay_sec: if mode.records() { delay } else { 0 },
         last_area: mode == Mode::Screenshot && target == ShotTarget::Select && v.get("lastArea").and_then(Value::as_bool).unwrap_or(false),
+        open_viewer: mode == Mode::Screenshot && v.get("openViewer").and_then(Value::as_bool).unwrap_or(false),
         target,
     })
 }
@@ -229,6 +233,7 @@ pub fn item_to_json(it: &Item) -> Value {
             if it.target == ShotTarget::Select {
                 m.insert("lastArea".into(), json!(it.last_area));
             }
+            m.insert("openViewer".into(), json!(it.open_viewer));
         }
         _ => {}
     }
@@ -432,6 +437,23 @@ mod tests {
         assert_eq!(last_shot_area(), None, "sem print ainda");
         set_last_shot_area(AreaRect { x: -1500, y: 40, w: 640, h: 360 });
         assert_eq!(last_shot_area(), Some(AreaRect { x: -1500, y: 40, w: 640, h: 360 }));
+    }
+
+    /// "Abrir no visualizador depois de salvar": de cada atalho de print, em qualquer alvo;
+    /// sem a chave, desligado; nos outros modos, não existe.
+    #[test]
+    fn print_abre_no_visualizador() {
+        let l = list_from_json(&json!([
+            { "mode": "screenshot", "hotkey": "F8", "openViewer": true },
+            { "mode": "screenshot", "hotkey": "F9", "target": "monitor", "openViewer": true },
+            { "mode": "screenshot", "hotkey": "F10" },
+            { "mode": "record", "hotkey": "F11", "openViewer": true }
+        ]));
+        assert!(l[0].open_viewer && l[1].open_viewer, "vale em qualquer alvo");
+        assert!(!l[2].open_viewer, "sem a chave: desligado");
+        assert!(!l[3].open_viewer, "só no print");
+        assert_eq!(list_from_json(&list_to_json(&l)), l);
+        assert!(item_to_json(&l[3]).get("openViewer").is_none());
     }
 
     #[test]

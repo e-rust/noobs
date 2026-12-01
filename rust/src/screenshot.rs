@@ -176,20 +176,23 @@ pub fn capture(r: AreaRect) -> Option<Shot> {
 }
 
 /// Grava o PNG em `dir` e copia para a área de transferência, numa thread; no fim,
-/// o aviso na tela (com o nome do arquivo) ou o erro.
-pub fn deliver(shot: Shot, dir: PathBuf) {
+/// o aviso na tela (com o nome do arquivo) ou o erro. `open`: salvo, o visualizador abre nele.
+pub fn deliver(shot: Shot, dir: PathBuf, open: bool) {
     let spawned = std::thread::Builder::new().name("noobs-print".into()).spawn(move || {
         let copied = copy_to_clipboard(&shot);
         let saved = save_png(&shot, &dir);
         let (w, h) = (shot.area.w, shot.area.h);
         mainthread::queue(move || match saved {
             Ok(path) => {
-                log!("Print: {w}x{h} salvo em {} (area de transferencia: {copied}).", path.display());
+                log!("Print: {w}x{h} salvo em {} (area de transferencia: {copied}, abrir: {open}).", path.display());
                 let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 let msg = if copied { lang::tr_with("{{file}} — também copiado para a área de transferência.", &[("file", &name)]) } else { name };
                 crate::view::call(move |v| v.toast(&lang::tr("Print salvo"), &msg, false, 0));
                 // O card na lista de gravações (com a miniatura, que chega depois).
                 crate::bridge::push_print_added(&path.to_string_lossy());
+                if open {
+                    crate::app_viewer::open_saved(path.to_string_lossy().into_owned());
+                }
             }
             Err(e) => {
                 log!("Print: falhou ao salvar ({e}).");

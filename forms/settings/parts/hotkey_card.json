@@ -231,6 +231,28 @@
           },
           {
             "class": "Layout",
+            "name": "lyShotOpen",
+            "left": 8,
+            "top": 8,
+            "height": 17,
+            "align": "top",
+            "margins": [0, 10, 0, 0],
+            "visible": false,
+            "children": [
+              {
+                "class": "CheckBox",
+                "name": "chkShotOpen",
+                "text": "Abrir no visualizador depois de salvar",
+                "box_size": 16,
+                "left": 8,
+                "top": 8,
+                "align": "client",
+                "style": "web"
+              }
+            ]
+          },
+          {
+            "class": "Layout",
             "name": "lyArea",
             "height": 35,
             "align": "top",

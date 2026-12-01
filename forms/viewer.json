@@ -16,15 +16,13 @@
             "class": "Layout",
             "name": "lyViewStage",
             "align": "client",
-            "clip_children": true,
             "hit_test": true,
+            "clip_children": true,
             "children": [
               {
                 "class": "Image",
                 "name": "imgView",
                 "fit": "stretch",
-                "width": 100,
-                "height": 100,
                 "hit_test": false
               }
             ]
@@ -124,31 +122,22 @@
                   },
                   {
                     "class": "Button",
-                    "name": "btnView100",
-                    "text": "100%",
-                    "width": 56,
-                    "align": "right",
-                    "margins": [12, 0, 0, 0],
-                    "style": "pl_speed",
-                    "hint": "Tamanho real (1 / duplo clique)"
-                  },
-                  {
-                    "class": "Button",
                     "name": "btnViewIn",
                     "text": "+",
                     "width": 32,
                     "align": "right",
-                    "margins": [4, 0, 0, 0],
+                    "margins": [4, 0, 12, 0],
                     "style": "pl_speed",
                     "hint": "Aproximar (+ / roda do mouse)"
                   },
                   {
-                    "class": "Label",
-                    "name": "lblViewZoom",
-                    "h_align": "center",
+                    "class": "Button",
+                    "name": "btnViewZoom",
+                    "text": "100%",
                     "width": 56,
                     "align": "right",
-                    "style": "pl_time"
+                    "style": "pl_speed",
+                    "hint": "Zoom: clique para o tamanho real (1 / duplo clique na imagem)"
                   },
                   {
                     "class": "Button",

@@ -40,6 +40,8 @@ thread_local! {
     static SELECT_DELAY: Cell<u32> = const { Cell::new(0) };
     /// O Timelapse desse atalho, enquanto o usuário seleciona.
     static SELECT_TIMELAPSE: Cell<bool> = const { Cell::new(false) };
+    /// O "Abrir no visualizador" do atalho de print, enquanto o editor está aberto.
+    static SHOT_OPEN: Cell<bool> = const { Cell::new(false) };
 }
 
 /// A lista, lida do config (com a migração das chaves antigas) no 1º uso.
@@ -280,7 +282,7 @@ fn take_screenshot(it: &Item) {
     };
     if let Some(rect) = fixed {
         match rect.and_then(screenshot::capture) {
-            Some(shot) => screenshot::deliver(shot, dir),
+            Some(shot) => screenshot::deliver(shot, dir, it.open_viewer),
             None => post_error(lang::tr("Não foi possível capturar a tela.")),
         }
         return;
@@ -296,6 +298,7 @@ fn take_screenshot(it: &Item) {
     let (w, h) = (frozen.area.w, frozen.area.h);
     // "Abrir com a última área": a do último print, se ainda cabe nas telas de agora.
     let preset = if it.last_area { hotkeys::last_shot_area().and_then(area::clamp_to_screen) } else { None };
+    SHOT_OPEN.with(|o| o.set(it.open_viewer));
     if !print_editor::start(on_shot_done, frozen.rgba, w, h, preset) {
         log!("Atalhos: o editor do print nao abriu.");
     }
@@ -309,7 +312,9 @@ fn on_shot_done(done: Option<print_editor::ShotDone>) {
     hotkeys::set_last_shot_area(done.area);
     let shot = screenshot::Shot { area: done.area, rgba: done.rgba };
     match done.action {
-        print_editor::ShotAction::Save => screenshot::deliver(shot, recording::print_dir()),
+        // O Salvar segue o "Abrir no visualizador" do atalho; o Salvar e abrir, sempre abre.
+        print_editor::ShotAction::Save => screenshot::deliver(shot, recording::print_dir(), SHOT_OPEN.with(Cell::get)),
+        print_editor::ShotAction::SaveOpen => screenshot::deliver(shot, recording::print_dir(), true),
         print_editor::ShotAction::Copy => screenshot::deliver_copy(shot),
     }
 }

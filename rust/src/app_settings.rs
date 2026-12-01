@@ -1914,6 +1914,14 @@ fn hotkey_cards(ui: &mut Ui, frm: &g::FraHotkeysComponents) {
                 let on = chk.checked(ui);
                 hk_update(i, |it| it.last_area = on);
             });
+            // Salvo, o print abre no visualizador (em qualquer alvo).
+            card.lyShotOpen.set_visible(ui, true);
+            card.chkShotOpen.set_checked(ui, it.open_viewer);
+            let chk = card.chkShotOpen;
+            ui.on(chk.id, "on_change", move |ui, _, _| {
+                let on = chk.checked(ui);
+                hk_update(i, |it| it.open_viewer = on);
+            });
         }
         let shows_area = it.mode == Mode::Area || (it.mode == Mode::Screenshot && it.target == ShotTarget::Area);
         if shows_area {

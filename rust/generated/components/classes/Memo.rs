@@ -109,6 +109,12 @@ impl Memo {
     pub fn set_wrap(self, ui: &mut Ui, value: bool) {
         handles::write(ui, self.id, "wrap", value)
     }
+    pub fn scroll_gutter(self, ui: &Ui) -> bool {
+        handles::read(ui, self.id, "scroll_gutter").and_then(|v| v.to_bool().ok()).unwrap_or_default()
+    }
+    pub fn set_scroll_gutter(self, ui: &mut Ui, value: bool) {
+        handles::write(ui, self.id, "scroll_gutter", value)
+    }
     pub fn trimming(self, ui: &Ui) -> aylis::prelude::Trimming {
         handles::read_enum::<aylis::prelude::Trimming>(ui, self.id, "trimming")
     }

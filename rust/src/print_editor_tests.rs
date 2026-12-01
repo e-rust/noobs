@@ -203,6 +203,16 @@ fn refaz_a_area_copia_e_cancela() {
     e.key(Key::Enter);
     assert_eq!(take_done().pop().flatten().map(|d| d.action), Some(ShotAction::Save));
 
+    // Shift+Enter e o botão "Salvar e abrir": salvar e abrir no visualizador.
+    let mut e = Ed::open();
+    e.drag((10.0, 10.0), (210.0, 110.0));
+    e.h.press_with(KeyEvent { key: Key::Enter, modifiers: Modifiers { shift: true, ..Default::default() }, ..Default::default() });
+    assert_eq!(take_done().pop().flatten().map(|d| d.action), Some(ShotAction::SaveOpen));
+    let mut e = Ed::open();
+    e.drag((10.0, 10.0), (210.0, 110.0));
+    e.button(ShotButton::SaveOpen);
+    assert_eq!(take_done().pop().flatten().map(|d| d.action), Some(ShotAction::SaveOpen));
+
     // Esc: cancelado (None); o botão direito também.
     let mut e = Ed::open();
     e.drag((10.0, 10.0), (210.0, 110.0));

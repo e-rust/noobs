@@ -46,6 +46,8 @@ const DIM_ALPHA: u8 = 150;
 pub enum ShotAction {
     /// Salvar (o PNG na pasta de gravações e a área de transferência).
     Save,
+    /// Salvar e abrir no visualizador do NoOBS.
+    SaveOpen,
     /// Só a área de transferência, sem arquivo.
     Copy,
 }
@@ -110,7 +112,7 @@ impl Tool {
 }
 
 /// Os ícones da barra (traço, grade 24).
-const ICONS: [(&str, &str); 14] = [
+const ICONS: [(&str, &str); 15] = [
     ("shot-pen", "M21.17 6.81a2.82 2.82 0 0 0-3.99-3.99L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.62l4.35-1.32a2 2 0 0 0 .83-.5z"),
     ("shot-line", "M5 19L19 5"),
     ("shot-arrow", "M5 19L19 5 M9 5h10v10"),
@@ -121,6 +123,7 @@ const ICONS: [(&str, &str); 14] = [
     ("shot-undo", "M9 14L4 9l5-5 M4 9h10.5a5.5 5.5 0 0 1 0 11H11"),
     ("shot-copy", "M10 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2z M4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2"),
     ("shot-save", "M5 3h11l5 5v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z M17 21v-8H7v8 M7 3v5h8"),
+    ("shot-open", "M15 3h6v6 M10 14L21 3 M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"),
     ("shot-close", "M18 6L6 18 M6 6l12 12"),
     ("shot-minus", "M5 12h14"),
     ("shot-plus", "M5 12h14 M12 5v14"),
@@ -209,6 +212,8 @@ enum ShotButton {
     Size,
     Bigger,
     Copy,
+    /// Salvar e abrir no visualizador.
+    SaveOpen,
     Save,
     Cancel,
 }
@@ -638,7 +643,7 @@ fn size_label(s: &State) -> String {
 
 /// Monta a barra (com a área escolhida), colada embaixo da área (em cima, ou dentro, sem
 /// espaço), alinhada à direita dela: [ferramentas] | [cor ▾  − 4 px +] | [Desfazer] |
-/// [Copiar Salvar Fechar]. Com o seletor de cores aberto, ele vai embaixo da barra (ou em cima).
+/// [Copiar Salvar-e-abrir Salvar Fechar]. Com o seletor de cores aberto, ele vai embaixo da barra (ou em cima).
 fn layout_bar(s: &State) -> Option<Bar> {
     let sel = s.sel.filter(|_| s.editing)?;
     let k = s.k;
@@ -662,6 +667,7 @@ fn layout_bar(s: &State) -> Option<Bar> {
         It::B(ShotButton::Undo, h),
         It::Sep,
         It::B(ShotButton::Copy, h),
+        It::B(ShotButton::SaveOpen, h),
         It::B(ShotButton::Save, h),
         It::B(ShotButton::Cancel, h),
     ]);
@@ -751,6 +757,7 @@ fn tip_key(s: &State, b: ShotButton) -> Option<&'static str> {
         }
         ShotButton::Cancel => "Cancelar (Esc)",
         ShotButton::Copy => "Copiar (Ctrl+C)",
+        ShotButton::SaveOpen => "Salvar e abrir (Shift+Enter)",
         ShotButton::Save => "Salvar (Enter)",
         ShotButton::Color(_) | ShotButton::Hue | ShotButton::PointerKind(_) | ShotButton::PointerOwn => return None,
     })
@@ -1043,6 +1050,7 @@ fn paint_bar(canvas: &mut dyn Canvas, ctx: &PaintCtx<'_>) {
                 ShotButton::Tool(t) => Some((t.icon(), if s.tool == Some(t) { GREEN_HOVER } else { ICON })),
                 ShotButton::Undo => Some(("shot-undo", ICON)),
                 ShotButton::Copy => Some(("shot-copy", ICON)),
+                ShotButton::SaveOpen => Some(("shot-open", ICON)),
                 ShotButton::Save => Some(("shot-save", WHITE)),
                 ShotButton::Cancel => Some(("shot-close", ICON)),
                 ShotButton::Smaller => Some(("shot-minus", ICON)),
@@ -1398,6 +1406,7 @@ fn run_button(ui: &mut Ui, b: ShotButton, p: PointF) {
     match b {
         ShotButton::Cancel => cancel(ui),
         ShotButton::Copy => finish(ui, ShotAction::Copy),
+        ShotButton::SaveOpen => finish(ui, ShotAction::SaveOpen),
         ShotButton::Save => finish(ui, ShotAction::Save),
         ShotButton::Tool(t) => {
             // A ativa de novo: solta (sem ferramenta, arrastar dentro move a área).
@@ -1721,7 +1730,7 @@ fn key_down(ui: &mut Ui, k: &KeyEvent) {
         // O resto do teclado é do texto (as setas, Home, End, Ctrl+A/C/X/V/Z...).
         _ if typing => return,
         Key::Escape => with(|s| s.esc_down = true),
-        Key::Enter if editing => finish(ui, ShotAction::Save),
+        Key::Enter if editing => finish(ui, if shift { ShotAction::SaveOpen } else { ShotAction::Save }),
         Key::Char('c') if ctrl && editing => finish(ui, ShotAction::Copy),
         Key::Char('z') if ctrl => undo(ui),
         _ => return,

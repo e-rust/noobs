@@ -107,7 +107,8 @@ fn place(ui: &mut Ui) {
     if let Some(cb) = ui.control_mut(frm.imgView.id) {
         cb.set_rect(pos.0 as f32, pos.1 as f32, w as f32, h as f32);
     }
-    frm.lblViewZoom.set_text(ui, format!("{pct}%"));
+    // O indicador é o próprio botão do tamanho real.
+    frm.btnViewZoom.set_text(ui, format!("{pct}%"));
     frm.lyViewStage.set_cursor(ui, if bigger { aylis::prelude::CursorShape::Grab } else { aylis::prelude::CursorShape::Default });
     ui.invalidate();
 }
@@ -159,6 +160,18 @@ pub fn open(ui: &mut Ui, id: &str) {
     if !bridge::check_print(id) {
         return;
     }
+    show(ui, id);
+}
+
+/// Abre o print que o NoOBS acabou de salvar ("Salvar e abrir", ou a opção de abrir depois
+/// do print): a janela volta da bandeja e o visualizador abre nele. Sem a conferência da
+/// pasta de gravações: o arquivo é nosso, e a pasta dos prints pode ser outra.
+pub fn open_saved(path: String) {
+    crate::ui::restore_from_tray();
+    crate::app_view::with_ui(move |ui| show(ui, &path));
+}
+
+fn show(ui: &mut Ui, id: &str) {
     let bytes = match std::fs::read(id) {
         Ok(b) => b,
         Err(e) => {
@@ -271,7 +284,7 @@ pub fn setup(ui: &mut Ui) {
     ui.on(frm.btnViewNext.id, "on_click", |ui, _, _| step(ui, 1));
     ui.on(frm.btnViewCopy.id, "on_click", |_, _, _| copy());
     ui.on(frm.btnViewFit.id, "on_click", |ui, _, _| fit(ui));
-    ui.on(frm.btnView100.id, "on_click", |ui, _, _| zoom_to(ui, real_k(), None));
+    ui.on(frm.btnViewZoom.id, "on_click", |ui, _, _| zoom_to(ui, real_k(), None));
     ui.on(frm.btnViewIn.id, "on_click", |ui, _, _| zoom_by(ui, STEP, None));
     ui.on(frm.btnViewOut.id, "on_click", |ui, _, _| zoom_by(ui, 1.0 / STEP, None));
     let stage_id = frm.lyViewStage.id;
