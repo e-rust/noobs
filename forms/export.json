@@ -11,6 +11,7 @@
         "name": "pnlExport",
         "align": "client",
         "style": "pane",
+        "on_resize": "export_page_resize",
         "children": [
           {
             "class": "Panel",
@@ -47,6 +48,80 @@
             ]
           },
           {
+            "class": "Panel",
+            "name": "pnlExStage",
+            "height": 520,
+            "align": "top",
+            "clip_children": true,
+            "style": "ex_stage",
+            "on_resize": "export_stage_resize",
+            "children": [
+              {
+                "class": "FrameView",
+                "name": "fvExFrame",
+                "on_pointer_down": "export_stage_down",
+                "on_pointer_up": "export_stage_up",
+                "on_pointer_move": "export_stage_move",
+                "on_wheel": "export_stage_wheel"
+              },
+              {
+                "class": "CropBox",
+                "name": "crpExCrop",
+                "framed": true,
+                "on_change": "export_crop_change",
+                "on_end": "export_crop_end",
+                "on_tap": "export_play",
+                "visible": false,
+                "captures_wheel": true,
+                "on_pointer_down": "export_stage_down",
+                "on_pointer_up": "export_stage_up",
+                "on_pointer_move": "export_stage_move",
+                "on_wheel": "export_stage_wheel"
+              },
+              {
+                "class": "Label",
+                "name": "lblExMsg",
+                "h_align": "center",
+                "width": 420,
+                "height": 40,
+                "align": "center",
+                "style": "pl_loading"
+              },
+              {
+                "class": "Label",
+                "name": "lblExAudioOnly",
+                "text": "Só o áudio será exportado",
+                "h_align": "center",
+                "width": 300,
+                "height": 34,
+                "align": "center",
+                "visible": false,
+                "style": "ex_badge"
+              },
+              {
+                "class": "Label",
+                "name": "lblExCaption",
+                "h_align": "center",
+                "wrap": true,
+                "outline": "black/90",
+                "outline_width": 2,
+                "height": 40,
+                "visible": false,
+                "style": "pl_caption"
+              }
+            ]
+          },
+          {
+            "class": "Splitter",
+            "name": "splExport",
+            "min_size": 160,
+            "height": 9,
+            "align": "top",
+            "cursor": "resize_vertical",
+            "hint": "Arraste para mudar o tamanho do vídeo",
+            "on_pointer_up": "export_split_end"
+          },
+          {
             "class": "ScrollBox",
             "name": "scrExport",
             "align": "client",
@@ -79,7 +154,7 @@
                   {
                     "class": "Label",
                     "name": "lblExRegionsHint",
-                    "text": "A prévia abaixo já mostra o resultado: as telas escolhidas ficam lado a lado, sem espaço vazio. \"Nenhuma\" exporta só o áudio. Escolher uma tela desfaz o recorte feito na prévia.",
+                    "text": "A prévia acima já mostra o resultado: as telas escolhidas ficam lado a lado, sem espaço vazio. \"Nenhuma\" exporta só o áudio. Escolher uma tela desfaz o recorte feito na prévia.",
                     "v_align": "leading",
                     "wrap": true,
                     "height": 16,
@@ -88,83 +163,11 @@
                     "style": "ex_hint"
                   },
                   {
-                    "class": "Label",
-                    "name": "lblExRangeHead",
-                    "text": "Trechos",
-                    "height": 16.8,
-                    "align": "top",
-                    "margins": [0, 16, 0, 7],
-                    "style": "ex_label"
-                  },
-                  {
-                    "class": "Panel",
-                    "name": "pnlExStage",
-                    "height": 300,
-                    "align": "top",
-                    "clip_children": true,
-                    "style": "ex_stage",
-                    "children": [
-                      {
-                        "class": "FrameView",
-                        "name": "fvExFrame",
-                        "on_pointer_down": "export_stage_down",
-                        "on_pointer_up": "export_stage_up",
-                        "on_pointer_move": "export_stage_move",
-                        "on_wheel": "export_stage_wheel"
-                      },
-                      {
-                        "class": "CropBox",
-                        "name": "crpExCrop",
-                        "framed": true,
-                        "on_change": "export_crop_change",
-                        "on_end": "export_crop_end",
-                        "on_tap": "export_play",
-                        "visible": false,
-                        "captures_wheel": true,
-                        "on_pointer_down": "export_stage_down",
-                        "on_pointer_up": "export_stage_up",
-                        "on_pointer_move": "export_stage_move",
-                        "on_wheel": "export_stage_wheel"
-                      },
-                      {
-                        "class": "Label",
-                        "name": "lblExMsg",
-                        "h_align": "center",
-                        "width": 420,
-                        "height": 40,
-                        "align": "center",
-                        "style": "pl_loading"
-                      },
-                      {
-                        "class": "Label",
-                        "name": "lblExAudioOnly",
-                        "text": "Só o áudio será exportado",
-                        "h_align": "center",
-                        "width": 300,
-                        "height": 34,
-                        "align": "center",
-                        "visible": false,
-                        "style": "ex_badge"
-                      },
-                      {
-                        "class": "Label",
-                        "name": "lblExCaption",
-                        "h_align": "center",
-                        "wrap": true,
-                        "outline": "black/90",
-                        "outline_width": 2,
-                        "height": 40,
-                        "visible": false,
-                        "style": "pl_caption"
-                      }
-                    ]
-                  },
-                  {
                     "class": "Layout",
                     "name": "lyExCrop",
                     "height": 24,
                     "align": "top",
-                    "margins": [0, 7, 0, 0],
+                    "margins": [0, 12, 0, 0],
                     "children": [
                       {
                         "class": "Button",
@@ -244,11 +247,19 @@
                     "style": "ex_hint"
                   },
                   {
+                    "class": "Label",
+                    "name": "lblExRangeHead",
+                    "text": "Trechos",
+                    "height": 16.8,
+                    "align": "top",
+                    "margins": [0, 16, 0, 7],
+                    "style": "ex_label"
+                  },
+                  {
                     "class": "Layout",
                     "name": "lyExPlay",
                     "height": 24.3,
                     "align": "top",
-                    "margins": [0, 8, 0, 0],
                     "children": [
                       {
                         "class": "Button",

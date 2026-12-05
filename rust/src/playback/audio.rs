@@ -558,6 +558,13 @@ fn run_inner(path: &str, rx: Receiver<ACmd>, shared: &Shared, has_audio: &Atomic
                 written += k as u64;
             }
         }
+        // O som costuma acabar um pouco antes da imagem: informar o fim dele de novo e de
+        // novo parava o relógio, e o vídeo congelava nos últimos quadros.
+        if pad == 0 && n == 0 && eng.all_eof() {
+            marks.clear();
+            shared.clock.audio_done();
+            continue;
+        }
         // ---- relógio: o que o dispositivo já consumiu ----
         let played = written.saturating_sub(pad as u64);
         while marks.len() > 1 && marks[0].at + marks[0].n <= played {

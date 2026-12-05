@@ -77,6 +77,7 @@
     "frmExport.export_mix": 1,
     "frmExport.export_mute": 1,
     "frmExport.export_orig": 1,
+    "frmExport.export_page_resize": 1,
     "frmExport.export_play": 1,
     "frmExport.export_preview": 1,
     "frmExport.export_prevsec": 1,
@@ -91,8 +92,10 @@
     "frmExport.export_speed_change": 1,
     "frmExport.export_speed_exit": 1,
     "frmExport.export_speed_key": 2,
-    "frmExport.export_stage_down": 3,
+    "frmExport.export_split_end": 1,
+    "frmExport.export_stage_down": 5,
     "frmExport.export_stage_move": 2,
+    "frmExport.export_stage_resize": 1,
     "frmExport.export_stage_up": 1,
     "frmExport.export_stage_wheel": 1,
     "frmExport.export_time_exit": 1,
@@ -280,9 +283,12 @@
         "frmExport/pnlExBurn.on_click": "export_burn",
         "frmExport/pnlExMix.on_click": "export_mix",
         "frmExport/pnlExOrig.on_click": "export_orig",
+        "frmExport/pnlExStage.on_resize": "export_stage_resize",
+        "frmExport/pnlExport.on_resize": "export_page_resize",
         "frmExport/shpExSbThumb.on_pointer_down": "export_sb_down",
         "frmExport/shpExSbThumb.on_pointer_move": "export_sb_move",
         "frmExport/shpExSbThumb.on_pointer_up": "export_sb_up",
+        "frmExport/splExport.on_pointer_up": "export_split_end",
         "frmExport/trkExFps.on_change": "export_fps",
         "frmExport/trkExQuality.on_change": "export_quality",
         "frmExport/trkExVolume.on_change": "export_volume",
@@ -675,6 +681,10 @@
           "hash": "v2:cbad83b095a1ab9f",
           "seen": 1
         },
+        "frmExport.export_page_resize": {
+          "hash": "v2:bad43d6801b10bba",
+          "seen": 1
+        },
         "frmExport.export_play": {
           "hash": "v2:e2affd147742cb43",
           "seen": 1
@@ -731,13 +741,21 @@
           "hash": "v2:ca88e894534fad3b",
           "seen": 2
         },
+        "frmExport.export_split_end": {
+          "hash": "v2:2659f487dfeb6354",
+          "seen": 1
+        },
         "frmExport.export_stage_down": {
           "hash": "v2:5cc60375ea1954b4",
-          "seen": 3
+          "seen": 5
         },
         "frmExport.export_stage_move": {
           "hash": "v2:c28534e386fcb30c",
           "seen": 2
+        },
+        "frmExport.export_stage_resize": {
+          "hash": "v2:4169fb7f5285d551",
+          "seen": 1
         },
         "frmExport.export_stage_up": {
           "hash": "v2:0789441da29ee321",
@@ -1802,6 +1820,7 @@
     "shpVtSplit",
     "shpVtTagA",
     "shpVtTagB",
+    "splExport",
     "swOn",
     "swReplay",
     "tabAbout",

@@ -845,6 +845,12 @@ pub fn stage_up(ui: &mut Ui, e: &PointerEvent) {
     }
 }
 
+/// O botão do meio foi solto em qualquer ponto da janela: acaba o arrasto (o Aylis só prende ao
+/// palco o do botão esquerdo, e o soltar sobre os controles não chegaria aqui).
+pub fn middle_released() {
+    with(|st| st.pan_start = None);
+}
+
 pub fn activity(ui: &mut Ui) {
     with(|st| st.last_activity = Some(Instant::now()));
     if with(|st| st.idle) {

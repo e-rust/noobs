@@ -43,6 +43,10 @@ const TICK_STEPS: [f64; 13] = [1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300
 const COL_MAX: f32 = 880.0;
 /// A folga preta em volta do quadro no palco da prévia.
 const STAGE_GAP: f32 = 15.0;
+/// O mínimo de altura para o vídeo e para os controles, de cada lado do divisor.
+const SPLIT_MIN: f32 = 160.0;
+/// A parte da tela que fica com o vídeo, em milésimos, até o usuário mexer no divisor.
+const SPLIT_DEFAULT: i32 = 620;
 const SCALES: [&str; 3] = ["bicubic", "bilinear", "area"];
 
 #[derive(Clone, Copy, Debug)]
@@ -68,6 +72,8 @@ struct PanDrag {
     moved: f32,
     /// Começou com o botão esquerdo puro na prévia: soltar sem arrastar toca/pausa.
     tap_plays: bool,
+    /// Com o botão do meio: quem segue o mouse é o [`watch_middle`].
+    middle: bool,
 }
 
 #[derive(Default)]
@@ -118,6 +124,8 @@ struct State {
     prevsec: usize,
     /// O palco (o quadro sem zoom) na tela: posição dentro do painel e tamanho.
     frame_at: (f32, f32),
+    /// O tamanho do palco (a área do vídeo, até o divisor).
+    stage: (f32, f32),
     frame: (f32, f32),
     scale: f32,
     pb: Option<Playback>,
@@ -447,6 +455,7 @@ fn build(ui: &mut Ui) {
     clear_pictures(ui);
     f.lblExCaption.set_text(ui, "");
     f.lblExCaption.set_visible(ui, false);
+    place_split(ui);
     layout_page(ui);
 }
 
@@ -546,10 +555,62 @@ pub fn resized(ui: &mut Ui) {
                 cb.set_width((col - 12.0) / 2.0 + 12.0);
             }
         }
-        render_stage(ui);
         render_timeline(ui);
         layout_page(ui);
     });
+}
+
+/// A altura da tela para o vídeo e os controles (sem o cabeçalho e o divisor).
+fn split_room(ui: &mut Ui) -> Option<f32> {
+    let f = frm(ui)?;
+    let page = ui.bounds(f.pnlExport.id)?.height;
+    let fixed: f32 = [f.pnlExHead.id, f.splExport.id].iter().filter_map(|&c| ui.control(c)).map(|cb| cb.height()).sum();
+    Some(page - fixed)
+}
+
+/// O vídeo deixa sempre um pedaço dos controles à vista.
+fn stage_limit(room: f32) -> f32 {
+    (room - SPLIT_MIN).max(SPLIT_MIN)
+}
+
+/// Põe o divisor onde o usuário o deixou (uma fração da tela, para acompanhar a janela).
+fn place_split(ui: &mut Ui) {
+    let Some(room) = split_room(ui) else { return };
+    let share = config::get_config_int("exportSplit", SPLIT_DEFAULT) as f32 / 1000.0;
+    let h = (room * share).round().clamp(SPLIT_MIN, stage_limit(room));
+    if let Some(cb) = frm(ui).and_then(|f| ui.control_mut(f.pnlExStage.id)) {
+        cb.set_height(h);
+    }
+}
+
+/// A janela mudou de tamanho: o divisor acompanha.
+pub(crate) fn page_resized(ui: &mut Ui) {
+    if is_open() {
+        ui.set_timeout(0, place_split);
+    }
+}
+
+/// A área do vídeo mudou (o divisor ou a janela): o vídeo se ajusta a ela.
+pub(crate) fn stage_resized(ui: &mut Ui) {
+    if !is_open() {
+        return;
+    }
+    ui.set_timeout(0, |ui| {
+        let Some(room) = split_room(ui) else { return };
+        if let Some(cb) = frm(ui).and_then(|f| ui.control_mut(f.pnlExStage.id)) {
+            if cb.height() > stage_limit(room) {
+                cb.set_height(stage_limit(room));
+            }
+        }
+        render_stage(ui);
+    });
+}
+
+/// Soltou o divisor: a posição fica para a próxima vez.
+pub(crate) fn split_end(ui: &mut Ui) {
+    let Some(room) = split_room(ui).filter(|r| *r > 0.0) else { return };
+    let Some(h) = frm(ui).and_then(|f| ui.control(f.pnlExStage.id)).map(|cb| cb.height()) else { return };
+    config::set_config_int("exportSplit", (h.min(stage_limit(room)) / room * 1000.0).round() as i32);
 }
 
 // ---------------------------------------------------------------------------
@@ -703,17 +764,19 @@ fn tick(ui: &mut Ui) {
     set_play_sec(ui, pos, false);
 }
 
-/// Vista do motor: o palco é o QUADRO (proporção da origem ou da composição).
+/// Vista do motor: o palco INTEIRO, para a imagem aproximada ocupar a área toda. O quadro (a
+/// imagem sem zoom) é um pouco menor que o encaixe no palco: a folga das alças do recorte.
 fn view_spec(st: &State) -> ViewSpec {
     let k = st.scale as f64;
-    let (fw, fh) = (st.frame.0 as f64, st.frame.1 as f64);
-    let z = st.crop_zoom as f64;
+    let (sw, sh) = (st.stage.0 as f64, st.stage.1 as f64);
+    let fit = (st.frame.0 as f64 / sw.max(1.0)).max(st.frame.1 as f64 / sh.max(1.0));
+    let z = st.crop_zoom as f64 * fit;
     // Zoom com origem no CENTRO; o do motor tem origem no canto.
-    let pan_x = st.pan.0 as f64 + fw / 2.0 * (1.0 - z);
-    let pan_y = st.pan.1 as f64 + fh / 2.0 * (1.0 - z);
+    let pan_x = st.pan.0 as f64 + sw / 2.0 * (1.0 - z);
+    let pan_y = st.pan.1 as f64 + sh / 2.0 * (1.0 - z);
     ViewSpec {
-        stage_w: (fw * k).round().max(2.0) as i32,
-        stage_h: (fh * k).round().max(2.0) as i32,
+        stage_w: (sw * k).round().max(2.0) as i32,
+        stage_h: (sh * k).round().max(2.0) as i32,
         zoom: z,
         pan_x: pan_x * k,
         pan_y: pan_y * k,
@@ -1102,22 +1165,21 @@ fn region_clicked(ui: &mut Ui, idx: i32) {
 
 /// Proporção e tamanho do palco, recorte, zoom, mensagem de só áudio.
 fn render_stage(ui: &mut Ui) {
-    let (dims, crop_on, r, sw, sh, zoom, pan, no_video, has, col) =
-        with(|st| (stage_dims(st), crop_available(st), crop_rect(st), st.src_w, st.src_h, st.crop_zoom, st.pan, st.no_video, has_crop(st), st.col_w));
-    // O palco (como no original): o teto de altura (58 % da janela, até 560) vira teto de
-    // largura; o quadro fica com 15 px de folga em volta, e o palco centrado na coluna.
+    let (dims, crop_on, r, sw, sh, zoom, pan, no_video, has) =
+        with(|st| (stage_dims(st), crop_available(st), crop_rect(st), st.src_w, st.src_h, st.crop_zoom, st.pan, st.no_video, has_crop(st)));
+    // O palco é a área do vídeo inteira (até o divisor); o quadro, o maior que cabe nele com a
+    // folga das alças do recorte, no meio.
     let aspect = if dims.0 > 0 && dims.1 > 0 { dims.0 as f32 / dims.1 as f32 } else { 16.0 / 9.0 };
-    let win_h = main_form().and_then(|f| ui.bounds(f)).map_or(900.0, |b| b.height);
-    let max_h = (win_h * 0.58).min(560.0);
-    let stage_w = col.min((max_h * aspect + 28.0).round());
-    let fw = stage_w - 2.0 * STAGE_GAP;
+    let Some(stage) = frm(ui).and_then(|f| ui.bounds(f.pnlExStage.id)) else { return };
+    let (stage_w, stage_h) = (stage.width, stage.height);
+    let fw = (stage_w - 2.0 * STAGE_GAP).min((stage_h - 2.0 * STAGE_GAP) * aspect).max(16.0);
     let fh = fw / aspect;
-    let side = ((col - stage_w) / 2.0).max(0.0).floor();
-    let fx = STAGE_GAP;
+    let (fx, fy) = ((stage_w - fw) / 2.0, (stage_h - fh) / 2.0);
     let changed = with(|st| {
-        let ch = (st.frame.0 - fw).abs() > 0.5 || (st.frame.1 - fh).abs() > 0.5;
+        let ch = (st.frame.0 - fw).abs() > 0.5 || (st.frame.1 - fh).abs() > 0.5 || (st.stage.0 - stage_w).abs() > 0.5 || (st.stage.1 - stage_h).abs() > 0.5;
+        st.stage = (stage_w, stage_h);
         st.frame = (fw, fh);
-        st.frame_at = (fx, STAGE_GAP);
+        st.frame_at = (fx, fy);
         if ch {
             clamp_pan(st);
             st.cap_cache = None;
@@ -1128,20 +1190,15 @@ fn render_stage(ui: &mut Ui) {
         push_view();
     }
     let Some(f) = frm(ui) else { return };
-    if let Some(cb) = ui.control_mut(f.pnlExStage.id) {
-        cb.set_height(fh + 2.0 * STAGE_GAP).set_margins([side, 0.0, side, 0.0]);
-    }
-    // Sem recorte o palco tem cantos arredondados; com recorte, retos (como na web).
-    f.pnlExStage.set_style(ui, if crop_on { g::PanelStyle::ExStageCrop } else { g::PanelStyle::ExStage });
     f.lyExCrop.set_visible(ui, crop_on);
     f.lblExCropHint.set_visible(ui, crop_on);
     if let Some(cb) = ui.control_mut(f.fvExFrame.id) {
-        cb.set_rect(fx, STAGE_GAP, fw, fh).set_visible(!no_video);
+        cb.set_rect(0.0, 0.0, stage_w, stage_h).set_visible(!no_video);
     }
     f.lblExAudioOnly.set_visible(ui, no_video);
     // A moldura acompanha o zoom (origem no centro) e o deslocamento.
     let cr = f.crpExCrop.id;
-    let (zx, zy) = (fx + pan.0 + fw / 2.0 * (1.0 - zoom), STAGE_GAP + pan.1 + fh / 2.0 * (1.0 - zoom));
+    let (zx, zy) = (fx + pan.0 + fw / 2.0 * (1.0 - zoom), fy + pan.1 + fh / 2.0 * (1.0 - zoom));
     if let Some(cb) = ui.control_mut(cr) {
         cb.set_rect(zx, zy, fw * zoom, fh * zoom).set_visible(crop_on && !no_video);
     }
@@ -1164,7 +1221,7 @@ fn render_stage(ui: &mut Ui) {
         let w = (fw * 0.86).min(font * 32.0);
         f.lblExCaption.set_font_size(ui, font as f64);
         if let Some(cb) = ui.control_mut(f.lblExCaption.id) {
-            cb.set_rect(fx + (fw - w) / 2.0, STAGE_GAP + fh - font * 3.2 - 12.0, w, font * 3.2);
+            cb.set_rect(fx + (fw - w) / 2.0, fy + fh - font * 3.2 - 12.0, w, font * 3.2);
         }
     }
     ui.invalidate();
@@ -1829,10 +1886,11 @@ pub(crate) fn crop_changed(ui: &mut Ui, sender: ComponentId, end: bool) {
     }
 }
 
+/// O quanto a vista anda: até a borda da imagem aparecer, com a folga das alças.
 fn clamp_pan(st: &mut State) {
     let (fw, fh) = st.frame;
-    let mx = (fw * (st.crop_zoom - 1.0) / 2.0).max(0.0);
-    let my = (fh * (st.crop_zoom - 1.0) / 2.0).max(0.0);
+    let mx = ((fw * st.crop_zoom - st.stage.0) / 2.0 + STAGE_GAP).max(0.0);
+    let my = ((fh * st.crop_zoom - st.stage.1) / 2.0 + STAGE_GAP).max(0.0);
     st.pan.0 = st.pan.0.clamp(-mx, mx);
     st.pan.1 = st.pan.1.clamp(-my, my);
 }
@@ -1901,11 +1959,12 @@ pub(crate) fn pan_down(ui: &mut Ui, x: f32, y: f32, button: PointerButton, shift
     if !pan_button && !plain {
         return;
     }
+    let middle = button == PointerButton::Middle;
     let started = with(|st| {
         if st.crop_zoom <= 1.001 {
             return false;
         }
-        st.pan_drag = Some(PanDrag { sx: x, sy: y, px: st.pan.0, py: st.pan.1, moved: 0.0, tap_plays: plain });
+        st.pan_drag = Some(PanDrag { sx: x, sy: y, px: st.pan.0, py: st.pan.1, moved: 0.0, tap_plays: plain, middle });
         true
     });
     // Sem zoom (ou com as telas compostas), clicar na prévia toca/pausa.
@@ -1914,18 +1973,46 @@ pub(crate) fn pan_down(ui: &mut Ui, x: f32, y: f32, button: PointerButton, shift
     }
 }
 
+/// O deslocar com o botão do meio segue o mouse pela janela toda e acaba onde o botão for
+/// solto: o Aylis só prende à prévia o arrasto do botão esquerdo. (A prévia fica fora da área
+/// que rola: dentro dela, o botão do meio começaria a rolagem automática da página.)
+pub(crate) fn watch_middle(activity: &activity::Activity) {
+    match activity {
+        activity::Activity::PointerMove { event, .. } if with(|st| st.pan_drag.as_ref().is_some_and(|d| d.middle)) => {
+            // A posição já, e o redesenho depois (aqui o `Ui` é só de leitura): o soltar pode
+            // chegar antes dele.
+            if pan_to(event.position.x, event.position.y) {
+                with_ui(pan_redraw);
+            }
+        }
+        activity::Activity::PointerUp { event, .. } if event.button == PointerButton::Middle => {
+            with(|st| st.pan_drag.take_if(|d| d.middle));
+        }
+        _ => {}
+    }
+}
+
+/// O mouse andou sobre a prévia.
 pub(crate) fn pan_move(ui: &mut Ui, x: f32, y: f32) {
-    let ok = with(|st| {
+    if !with(|st| st.pan_drag.as_ref().is_some_and(|d| d.middle)) && pan_to(x, y) {
+        pan_redraw(ui);
+    }
+}
+
+/// A vista vai para onde o arrasto a leva (`false`: não há arrasto).
+fn pan_to(x: f32, y: f32) -> bool {
+    with(|st| {
         let Some(d) = st.pan_drag.as_mut() else { return false };
         d.moved = d.moved.max((x - d.sx).abs() + (y - d.sy).abs());
         st.pan = (d.px + x - d.sx, d.py + y - d.sy);
         clamp_pan(st);
         true
-    });
-    if ok {
-        push_view();
-        render_stage(ui);
-    }
+    })
+}
+
+fn pan_redraw(ui: &mut Ui) {
+    push_view();
+    render_stage(ui);
 }
 
 pub(crate) fn pan_up(ui: &mut Ui) {
@@ -2646,6 +2733,40 @@ mod tests {
         }
         ui.layout();
         frm(ui).unwrap()
+    }
+
+    /// O botão do meio na prévia desloca a vista (a página não rola) e, solto fora dela, acaba.
+    #[test]
+    fn middle_button_pans_and_ends_anywhere() {
+        let mut app = app();
+        let ui = &mut app.ui;
+        ui.add_observer(|_, a| watch_middle(a));
+        let f = screen(ui);
+        sample_state();
+        build(ui);
+        render_all(ui);
+        with(|st| st.crop_zoom = 3.0);
+        ui.layout();
+        let r = ui.absolute_rect(f.pnlExStage.id).unwrap();
+        let at = |x: f32, y: f32| PointerEvent { position: PointF::new(x, y), button: PointerButton::Middle, ..Default::default() };
+        ui.pointer_down(f.form.id, at(r.x + r.width / 2.0, r.y + r.height / 2.0));
+        assert!(with(|st| st.pan_drag.as_ref().is_some_and(|d| d.middle)));
+        // Nada acima da prévia rola: a rolagem automática não tem onde começar.
+        let mut up = Some(f.fvExFrame.id);
+        while let Some(id) = up {
+            assert_eq!(ui.component(id).map(|c| c.scroll_axes()), Some((false, false)));
+            up = ui.parent(id);
+        }
+        // Arrastado e solto no cabeçalho da tela, fora da prévia.
+        let center = with(|st| st.pan);
+        ui.pointer_move(f.form.id, at(5.0, 5.0));
+        let moved = with(|st| st.pan);
+        assert!(moved.0 < center.0 && moved.1 < center.1, "{center:?} {moved:?}");
+        ui.pointer_up(f.form.id, at(5.0, 5.0));
+        ui.pointer_move(f.form.id, at(r.x + r.width / 2.0, r.y + r.height / 2.0));
+        assert_eq!(with(|st| st.pan), moved, "solto, o mouse não arrasta mais");
+        assert!(with(|st| st.pan_drag.is_none()));
+        with(|st| *st = State { crop_zoom: 1.0, zoom: 1.0, scale: 1.0, ..Default::default() });
     }
 
     fn pills_of(ui: &Ui, flow: ComponentId) -> Vec<g::FraExPillComponents> {

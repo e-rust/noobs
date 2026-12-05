@@ -618,7 +618,6 @@ pub enum PanelStyle {
     ExChkOn,
     ExHead,
     ExStage,
-    ExStageCrop,
     ExTl,
     Pane,
     PlBadge,
@@ -665,9 +664,9 @@ pub enum PanelStyle {
 }
 
 impl aylis::prelude::PropEnum for PanelStyle {
-    const NAMES: &'static [&'static str] = &["", "appbar", "card", "filled", "flat", "glass", "outlined", "overlay", "reveal", "sidebar", "box", "cf_card", "column", "dialog", "ex_chk", "ex_chk_on", "ex_head", "ex_stage", "ex_stage_crop", "ex_tl", "pane", "pl_badge", "pl_box", "pl_box_on", "pl_card", "pl_flash", "pl_head", "pl_loading", "pl_opt", "pl_pop", "pl_radio", "pl_radio_on", "pl_turn", "pl_turn_on", "pl_view", "pl_view_on", "player", "plside", "row", "row_active", "s_bar", "s_bar_fill", "s_bar_on", "s_box", "s_dev", "s_frame", "s_mod", "s_mod_on", "s_pill", "s_q_cur", "s_q_row", "s_seg_box", "s_side", "s_stage", "s_tab", "s_tab_on", "s_tag", "s_vt", "s_vt_a", "s_vt_b", "scrim", "wcard"];
+    const NAMES: &'static [&'static str] = &["", "appbar", "card", "filled", "flat", "glass", "outlined", "overlay", "reveal", "sidebar", "box", "cf_card", "column", "dialog", "ex_chk", "ex_chk_on", "ex_head", "ex_stage", "ex_tl", "pane", "pl_badge", "pl_box", "pl_box_on", "pl_card", "pl_flash", "pl_head", "pl_loading", "pl_opt", "pl_pop", "pl_radio", "pl_radio_on", "pl_turn", "pl_turn_on", "pl_view", "pl_view_on", "player", "plside", "row", "row_active", "s_bar", "s_bar_fill", "s_bar_on", "s_box", "s_dev", "s_frame", "s_mod", "s_mod_on", "s_pill", "s_q_cur", "s_q_row", "s_seg_box", "s_side", "s_stage", "s_tab", "s_tab_on", "s_tag", "s_vt", "s_vt_a", "s_vt_b", "scrim", "wcard"];
     fn from_index(index: usize) -> Option<Self> {
-        [Self::Default, Self::Appbar, Self::Card, Self::Filled, Self::Flat, Self::Glass, Self::Outlined, Self::Overlay, Self::Reveal, Self::Sidebar, Self::Box, Self::CfCard, Self::Column, Self::Dialog, Self::ExChk, Self::ExChkOn, Self::ExHead, Self::ExStage, Self::ExStageCrop, Self::ExTl, Self::Pane, Self::PlBadge, Self::PlBox, Self::PlBoxOn, Self::PlCard, Self::PlFlash, Self::PlHead, Self::PlLoading, Self::PlOpt, Self::PlPop, Self::PlRadio, Self::PlRadioOn, Self::PlTurn, Self::PlTurnOn, Self::PlView, Self::PlViewOn, Self::Player, Self::Plside, Self::Row, Self::RowActive, Self::SBar, Self::SBarFill, Self::SBarOn, Self::SBox, Self::SDev, Self::SFrame, Self::SMod, Self::SModOn, Self::SPill, Self::SQCur, Self::SQRow, Self::SSegBox, Self::SSide, Self::SStage, Self::STab, Self::STabOn, Self::STag, Self::SVt, Self::SVtA, Self::SVtB, Self::Scrim, Self::Wcard].get(index).copied()
+        [Self::Default, Self::Appbar, Self::Card, Self::Filled, Self::Flat, Self::Glass, Self::Outlined, Self::Overlay, Self::Reveal, Self::Sidebar, Self::Box, Self::CfCard, Self::Column, Self::Dialog, Self::ExChk, Self::ExChkOn, Self::ExHead, Self::ExStage, Self::ExTl, Self::Pane, Self::PlBadge, Self::PlBox, Self::PlBoxOn, Self::PlCard, Self::PlFlash, Self::PlHead, Self::PlLoading, Self::PlOpt, Self::PlPop, Self::PlRadio, Self::PlRadioOn, Self::PlTurn, Self::PlTurnOn, Self::PlView, Self::PlViewOn, Self::Player, Self::Plside, Self::Row, Self::RowActive, Self::SBar, Self::SBarFill, Self::SBarOn, Self::SBox, Self::SDev, Self::SFrame, Self::SMod, Self::SModOn, Self::SPill, Self::SQCur, Self::SQRow, Self::SSegBox, Self::SSide, Self::SStage, Self::STab, Self::STabOn, Self::STag, Self::SVt, Self::SVtA, Self::SVtB, Self::Scrim, Self::Wcard].get(index).copied()
     }
     fn index(self) -> usize {
         self as usize
@@ -800,6 +799,23 @@ pub enum SegmentedControlStyle {
 }
 
 impl aylis::prelude::PropEnum for SegmentedControlStyle {
+    const NAMES: &'static [&'static str] = &[""];
+    fn from_index(index: usize) -> Option<Self> {
+        [Self::Default].get(index).copied()
+    }
+    fn index(self) -> usize {
+        self as usize
+    }
+}
+
+/// Os valores de um enum do acesso tipado.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum SplitterStyle {
+    #[default]
+    Default,
+}
+
+impl aylis::prelude::PropEnum for SplitterStyle {
     const NAMES: &'static [&'static str] = &[""];
     fn from_index(index: usize) -> Option<Self> {
         [Self::Default].get(index).copied()
@@ -1225,6 +1241,7 @@ include!("components/classes/Rectangle.rs");
 include!("components/classes/ScreenLayout.rs");
 include!("components/classes/ScrollBox.rs");
 include!("components/classes/SegmentedControl.rs");
+include!("components/classes/Splitter.rs");
 include!("components/classes/Switch.rs");
 include!("components/classes/TabControl.rs");
 include!("components/classes/TabItem.rs");

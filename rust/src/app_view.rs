@@ -400,8 +400,10 @@ pub fn create() -> Result<aylis::Application, aylis::Error> {
     // Os botões extras do mouse (voltar e avançar), em qualquer ponto da janela: a galeria
     // anda pelo histórico de pastas, só com ela à vista.
     app.ui.add_observer(|_, activity| {
+        crate::app_export::watch_middle(activity);
         let aylis::prelude::activity::Activity::PointerUp { event, .. } = activity else { return };
         let forward = match event.button {
+            PointerButton::Middle => return crate::app_player::middle_released(),
             PointerButton::Back => false,
             PointerButton::Forward => true,
             _ => return,

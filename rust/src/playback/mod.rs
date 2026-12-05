@@ -134,7 +134,7 @@ pub fn layout(src_w: i32, src_h: i32, v: &ViewSpec) -> Option<Layout> {
     let (sw, sh) = (v.stage_w as f64, v.stage_h as f64);
     let fit = (sw / cw).min(sh / ch);
     let (ox, oy) = ((sw - cw * fit) / 2.0, (sh - ch * fit) / 2.0);
-    let z = v.zoom.max(1.0);
+    let z = v.zoom.max(0.05);
     let k = fit * z;
     // Pedaços na tela, já recortados no palco.
     let mut screen: Vec<([f64; 4], [f64; 4])> = Vec::new();
@@ -262,6 +262,11 @@ impl Clock {
             s.base_media = media;
             s.base_at = Instant::now();
         }
+    }
+
+    /// O som acabou: o resto do vídeo anda pela parede, de onde o áudio parou.
+    fn audio_done(&self) {
+        self.lock().audio = None;
     }
 }
 
@@ -484,6 +489,18 @@ mod tests {
 
     fn spec(w: i32, h: i32) -> ViewSpec {
         ViewSpec { stage_w: w, stage_h: h, ..Default::default() }
+    }
+
+    /// O som mais curto que a imagem não para o relógio no fim dele.
+    #[test]
+    fn relogio_segue_depois_do_som() {
+        let c = Clock::new();
+        c.set_use_audio(true);
+        c.set_playing(true);
+        c.audio_at(2.5);
+        c.audio_done();
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(c.now() >= 2.79, "parou em {}", c.now());
     }
 
     #[test]

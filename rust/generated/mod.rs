@@ -189,8 +189,9 @@ pub fn register(ui: &mut Ui) {
     ui.register_handler("frmPlayer.player_flash_frame", aylis::prelude::instances::form_handler(FrmPlayer::player_flash_frame));
     ui.register_form_class("frmViewer", FrmViewer::bind);
     ui.register_form_class("frmExport", FrmExport::bind);
+    ui.register_handler("frmExport.export_page_resize", aylis::prelude::instances::form_handler(FrmExport::export_page_resize));
     ui.register_handler("frmExport.export_close", aylis::prelude::instances::form_handler(FrmExport::export_close));
-    ui.register_handler("frmExport.export_resize", aylis::prelude::instances::form_handler(FrmExport::export_resize));
+    ui.register_handler("frmExport.export_stage_resize", aylis::prelude::instances::form_handler(FrmExport::export_stage_resize));
     ui.register_handler("frmExport.export_stage_down", aylis::prelude::instances::form_handler(FrmExport::export_stage_down));
     ui.register_handler("frmExport.export_stage_up", aylis::prelude::instances::form_handler(FrmExport::export_stage_up));
     ui.register_handler("frmExport.export_stage_move", aylis::prelude::instances::form_handler(FrmExport::export_stage_move));
@@ -198,6 +199,8 @@ pub fn register(ui: &mut Ui) {
     ui.register_handler("frmExport.export_crop_change", aylis::prelude::instances::form_handler(FrmExport::export_crop_change));
     ui.register_handler("frmExport.export_crop_end", aylis::prelude::instances::form_handler(FrmExport::export_crop_end));
     ui.register_handler("frmExport.export_play", aylis::prelude::instances::form_handler(FrmExport::export_play));
+    ui.register_handler("frmExport.export_split_end", aylis::prelude::instances::form_handler(FrmExport::export_split_end));
+    ui.register_handler("frmExport.export_resize", aylis::prelude::instances::form_handler(FrmExport::export_resize));
     ui.register_handler("frmExport.export_crop_reset", aylis::prelude::instances::form_handler(FrmExport::export_crop_reset));
     ui.register_handler("frmExport.export_crop_zoom_out", aylis::prelude::instances::form_handler(FrmExport::export_crop_zoom_out));
     ui.register_handler("frmExport.export_crop_zoom_in", aylis::prelude::instances::form_handler(FrmExport::export_crop_zoom_in));

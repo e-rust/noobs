@@ -33,6 +33,19 @@ impl FrmExport {
         crate::app_export::resized(ui);
     }
 
+    /// A tela, a área do vídeo e o divisor entre ele e os controles.
+    pub fn export_page_resize(&mut self, ui: &mut Ui, _sender: ComponentId, _args: &EventArgs) {
+        ex::page_resized(ui);
+    }
+
+    pub fn export_stage_resize(&mut self, ui: &mut Ui, _sender: ComponentId, _args: &EventArgs) {
+        ex::stage_resized(ui);
+    }
+
+    pub fn export_split_end(&mut self, ui: &mut Ui, _sender: ComponentId, _args: &EventArgs) {
+        ex::split_end(ui);
+    }
+
     /// Apertar na prévia ou na moldura do recorte: com zoom, o botão do meio (ou Shift +
     /// esquerdo) desloca a vista; o esquerdo na prévia sem zoom toca/pausa.
     pub fn export_stage_down(&mut self, ui: &mut Ui, sender: ComponentId, args: &EventArgs) {
