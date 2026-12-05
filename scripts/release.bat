@@ -24,8 +24,10 @@ for %%a in (%3 %4) do (
 if "%VERSAO%"=="" goto :uso
 if "%~2"=="" goto :uso
 
-rem O aylis-tool fica na pasta de compilação do Aylis: a do rust\.cargo\config.toml (o Aylis
-rem grava o target-dir lá) ou, sem ela, a padrão em %USERPROFILE%\.aylis\target.
+rem O aylis-tool é o do Aylis instalado (a mesma versão da IDE). Sem ele, o da pasta de compilação
+rem do Aylis: a do rust\.cargo\config.toml (o Aylis grava o target-dir lá) ou a padrão em
+rem %USERPROFILE%\.aylis\target.
+if not defined AYLIS_TOOL if exist "%LOCALAPPDATA%\Programs\aylis\aylis-tool.exe" set "AYLIS_TOOL=%LOCALAPPDATA%\Programs\aylis\aylis-tool.exe"
 if not defined AYLIS_TOOL (
     for /f "usebackq delims=" %%d in (`powershell -NoProfile -Command "$c='rust\.cargo\config.toml'; if (Test-Path $c) { $m=[regex]::Match((Get-Content -Raw $c), 'target-dir\s*=\s*[\x27\x22]([^\x27\x22]+)'); if ($m.Success) { $m.Groups[1].Value } }"`) do set "AYLIS_TOOL=%%d\debug\aylis-tool.exe"
 )

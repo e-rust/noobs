@@ -22,14 +22,14 @@ o commit e a tag, envia para o GitHub e cria a release. Você só escreve as not
 | Git | commit, tag e envio | `git --version` |
 | GitHub CLI (`gh`), conectado à conta | criar a release e enviar sem pedir senha | `gh auth status` |
 | Rust (`cargo`) | rodar os testes | `cargo --version` |
-| Aylis (o `aylis-tool`) | gerar o código dos forms e o instalador | o `debug\aylis-tool.exe` da pasta de compilação do Aylis |
+| Aylis (o `aylis-tool`) | gerar o código dos forms e o instalador | o `aylis-tool.exe` em `%LOCALAPPDATA%\Programs\aylis` |
 
 Se o `gh` não estiver conectado, rode `gh auth login` uma vez.
 
-O script acha o `aylis-tool` na pasta de compilação do Aylis: a do `target-dir` em
-`rust\.cargo\config.toml` (o Aylis grava esse arquivo) ou, sem ele,
-`%USERPROFILE%\.aylis\target`. Se ele estiver em outro lugar, defina a variável `AYLIS_TOOL`
-antes de rodar o script:
+O script usa o `aylis-tool` do Aylis instalado, em `%LOCALAPPDATA%\Programs\aylis`. Sem ele,
+procura na pasta de compilação do Aylis: a do `target-dir` em `rust\.cargo\config.toml` (o Aylis
+grava esse arquivo) ou `%USERPROFILE%\.aylis\target`. Se ele estiver em outro lugar, defina a
+variável `AYLIS_TOOL` antes de rodar o script:
 
 ```bat
 set AYLIS_TOOL=D:\aylis\aylis-tool.exe

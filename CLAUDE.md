@@ -22,7 +22,7 @@ o `aylis-tool` num lugar que o Aylis não usa mais).
 ## Publicar uma versão
 
 O passo a passo está em `docs\publicar-versao.md`. O `scripts\release.bat` (de 17/11/2026) faz a
-release inteira pelo `aylis-tool` (em `%USERPROFILE%\.aylis\target\debug`, ou em `AYLIS_TOOL`):
+release inteira pelo `aylis-tool` (o do Aylis instalado, ou o de `AYLIS_TOOL`):
 versão no `.aylisproj`, testes, instalador, commit, tag, envio e release no GitHub. Ele mexe no
 `.aylisproj` por fora da IDE: com o projeto aberto nela, feche antes. Ao mudar o script, rode com
 `/simular`, que confere tudo sem mudar nada.
