@@ -159,7 +159,7 @@ pub fn handle_set_hotkeys(items: &Value) {
     handle_set_items(hotkeys::list_from_json(items));
 }
 
-/// `reset_hotkeys` ("Restaurar padrões"): gravar e salvar trecho.
+/// `reset_hotkeys` ("Restaurar padrões"): gravar, salvar trecho e print.
 pub fn handle_reset() {
     handle_set_items(hotkeys::defaults());
 }

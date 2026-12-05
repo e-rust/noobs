@@ -49,7 +49,8 @@ pub fn set(bindings: Vec<(u32, usize)>, on_press: fn(usize)) {
     *ON_PRESS.lock().unwrap_or_else(|p| p.into_inner()) = Some(on_press);
     if empty {
         stop();
-    } else if THREAD.load(Ordering::SeqCst) == 0 {
+    } else if THREAD.load(Ordering::SeqCst) == 0 && !cfg!(any(test, feature = "app-tests")) {
+        // Nos testes, não: o atalho padrão engoliria a Print Screen de quem usa a máquina.
         start();
     }
 }

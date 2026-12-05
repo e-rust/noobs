@@ -393,8 +393,9 @@ fn render(ui: &mut Ui) {
     let empty_h = if empty { 60.0 } else { 0.0 };
     if let Some(frm) = FrmMain::components(ui) {
         frm.lyLibContent.set_height(ui, f64::from(height));
-        // 20 + título 22 + 10 + ações 30, o caminho, o aviso, os grupos e 30 embaixo.
-        frm.lyLibrary.set_height(ui, f64::from(20.0 + 22.0 + 10.0 + 30.0 + crumb_h + empty_h + height + 30.0));
+        let head_h = fit_head(ui);
+        // 20 + título e ações, o caminho, o aviso, os grupos e 30 embaixo.
+        frm.lyLibrary.set_height(ui, f64::from(20.0 + head_h + crumb_h + empty_h + height + 30.0));
     }
     sync_bar(ui);
     ui.layout();
@@ -1295,11 +1296,39 @@ pub fn crumb(_ui: &mut Ui, args: &EventArgs) {
     }
 }
 
-/// A largura mudou: as grades refazem as linhas.
+/// O título e as ações numa linha só, se couberem; senão as ações descem (quem quebra a
+/// linha é o `flowLibHead`). Devolve a altura que ocupam.
+fn fit_head(ui: &mut Ui) -> f32 {
+    let Some(frm) = FrmMain::components(ui) else { return 0.0 };
+    let avail = ui.bounds(frm.lyLibrary.id).map(|b| b.width - 44.0).filter(|w| *w > 0.0).unwrap_or(1100.0);
+    let mut font = TextStyle::default();
+    font.font.family = "Segoe UI".into();
+    font.font.size = 11.0;
+    let meta = frm.lblLibMeta.text(ui);
+    let text = frm.lblRecordings.width(ui) as f32 + 8.0 + ui.measure_text(&meta, &font).width.ceil() + 4.0;
+    let title = text.min(avail);
+    // Na mesma linha, o título toma a sobra e as ações ficam à direita.
+    let beside = (avail - frm.flowLibHead.gap(ui) as f32 - frm.lyLibTools.width(ui) as f32).floor();
+    let one_line = title <= beside;
+    let height = if one_line { 30.0 } else { 22.0 + 10.0 + 30.0 };
+    frm.lyLibHeader.set_width(ui, f64::from(if one_line { beside } else { title }));
+    frm.flowLibHead.set_height(ui, f64::from(height));
+    height
+}
+
+/// A largura mudou: as grades refazem as linhas e o título ganha ou perde as ações ao lado.
 pub fn resized(ui: &mut Ui) {
     let cols = columns(ui);
     if with(|st| st.cols) != cols {
         render(ui);
+        return;
+    }
+    let Some(frm) = FrmMain::components(ui) else { return };
+    let before = frm.flowLibHead.height(ui);
+    let after = f64::from(fit_head(ui));
+    if before != after {
+        let h = frm.lyLibrary.height(ui);
+        frm.lyLibrary.set_height(ui, h + after - before);
     }
 }
 
@@ -1524,6 +1553,38 @@ mod tests {
 
     /// Os grupos são instâncias do frame `fraLibGroup` (só o que varia sai do código), e
     /// os cartões, dos frames `fraRecCard`/`fraFolderCard`.
+    /// As ações ficam ao lado do título quando cabem e embaixo quando não, sem invadir o que
+    /// vem depois.
+    #[test]
+    fn the_tools_share_the_title_line_when_they_fit() {
+        let mut app = app();
+        let ui = &mut app.ui;
+        ui.create_form("frmMain").unwrap();
+        with(|st| {
+            *st = State::default();
+            st.lib = sample_library(4);
+        });
+        render(ui);
+        let frm = FrmMain::components(ui).unwrap();
+        for (width, one_line) in [(1600.0, true), (900.0, false), (1600.0, true)] {
+            ui.control_mut(frm.form.id).unwrap().set_rect(0.0, 0.0, width, 900.0);
+            ui.layout();
+            resized(ui);
+            ui.layout();
+            let title = ui.absolute_rect(frm.lyLibHeader.id).unwrap();
+            let tools = ui.absolute_rect(frm.lyLibTools.id).unwrap();
+            let next = ui.absolute_rect(frm.lyLibContent.id).unwrap();
+            if one_line {
+                assert!(tools.x >= title.x + title.width && tools.y <= title.y, "a {width}: {title:?} {tools:?}");
+                let right = next.x + next.width;
+                assert!((tools.x + tools.width - right).abs() <= 1.0, "a {width}: ações à direita ({tools:?} em {right})");
+            } else {
+                assert!(tools.x == title.x && tools.y >= title.y + title.height, "a {width}: {title:?} {tools:?}");
+            }
+            assert!(next.y >= tools.y + tools.height, "a {width}: {tools:?} sobre {next:?}");
+        }
+    }
+
     #[test]
     fn the_groups_are_frames_and_the_cards_follow_the_items() {
         let mut app = app();

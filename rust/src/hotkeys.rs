@@ -43,6 +43,8 @@ pub const AREA_MIN: i32 = 32;
 
 pub const DEFAULT_RECORD: &str = "Pause/Break";
 pub const DEFAULT_REPLAY: &str = "Ctrl+Shift+Pause/Break";
+/// O print, com a seleção da área na hora.
+pub const DEFAULT_SCREENSHOT: &str = "PrintScreen";
 /// Padrões das chaves ANTIGAS (antes da lista): o salvar trecho era
 /// Ctrl+Shift+F10, e o Ctrl+Shift+Pause/Break era da área salva.
 const LEGACY_REPLAY: &str = "Ctrl+Shift+F10";
@@ -253,7 +255,7 @@ pub fn list_to_json(list: &[Item]) -> Value {
 
 /// O que vem numa instalação nova (e no "Restaurar padrões").
 pub fn defaults() -> Vec<Item> {
-    vec![Item::new(Mode::Record, DEFAULT_RECORD), Item::new(Mode::Replay, DEFAULT_REPLAY)]
+    vec![Item::new(Mode::Record, DEFAULT_RECORD), Item::new(Mode::Replay, DEFAULT_REPLAY), Item::new(Mode::Screenshot, DEFAULT_SCREENSHOT)]
 }
 
 /// Converte as chaves antigas. `get` lê do config (chave ausente = `None`).
@@ -261,8 +263,12 @@ pub fn defaults() -> Vec<Item> {
 /// tinha desligado, e o item não nasce. O atalho da área só existia com uma
 /// área salva. O salvar trecho nunca configurado ganha o padrão novo, salvo
 /// se ele já for o da área: aí fica o Ctrl+Shift+F10 que essa pessoa usava,
-/// em vez de nascer repetido.
+/// em vez de nascer repetido. Sem nenhuma chave antiga (instalação nova), são os
+/// [`defaults`]; quem tinha as chaves não ganha o atalho do print.
 pub fn migrate_legacy(get: impl Fn(&str) -> Option<Value>) -> Vec<Item> {
+    if LEGACY_KEYS.iter().all(|k| get(k).is_none()) {
+        return defaults();
+    }
     let spec = |key: &str, default: &str| match get(key) {
         Some(Value::String(s)) => s,
         _ => default.to_owned(),

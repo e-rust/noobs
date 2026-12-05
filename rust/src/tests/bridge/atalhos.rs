@@ -24,14 +24,15 @@ fn set(items: Value) -> Value {
 }
 
 #[test]
-fn instalacao_nova_tem_gravar_e_salvar_trecho() {
+fn instalacao_nova_tem_gravar_salvar_trecho_e_print() {
     let _s = begin();
     let st = state();
     assert_eq!(
         st["items"],
         json!([
             { "mode": "record", "hotkey": "Pause/Break", "delaySec": 0 },
-            { "mode": "replay", "hotkey": "Ctrl+Shift+Pause/Break" }
+            { "mode": "replay", "hotkey": "Ctrl+Shift+Pause/Break" },
+            { "mode": "screenshot", "hotkey": "PrintScreen", "target": "select", "lastArea": false, "openViewer": false }
         ])
     );
     assert_eq!(st["delayMax"], 60);
@@ -94,6 +95,7 @@ fn restaurar_padroes() {
     let st = testkit::last_of("hotkeys_state").unwrap();
     assert_eq!(st["items"][0]["mode"], "record");
     assert_eq!(st["items"][1]["mode"], "replay");
+    assert_eq!(st["items"][2]["mode"], "screenshot");
 }
 
 #[test]

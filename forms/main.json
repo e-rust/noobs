@@ -524,102 +524,115 @@
                 "on_resize": "library_resize",
                 "children": [
                   {
-                    "class": "Layout",
-                    "name": "lyLibHeader",
-                    "height": 22,
-                    "align": "top",
-                    "children": [
-                      {
-                        "class": "Label",
-                        "name": "lblRecordings",
-                        "text": "Gravações",
-                        "v_align": "trailing",
-                        "width": 110,
-                        "align": "left",
-                        "style": "h2"
-                      },
-                      {
-                        "class": "Label",
-                        "name": "lblLibMeta",
-                        "v_align": "trailing",
-                        "align": "client",
-                        "margins": [8, 0, 0, 2],
-                        "style": "meta"
-                      }
-                    ]
-                  },
-                  {
-                    "class": "Layout",
-                    "name": "lyLibTools",
+                    "class": "FlowLayout",
+                    "name": "flowLibHead",
+                    "gap": 16,
+                    "line_gap": 10,
+                    "v_align": "center",
+                    "left": 8,
+                    "top": 8,
                     "height": 30,
                     "align": "top",
-                    "margins": [0, 10, 0, 0],
+                    "hit_test": false,
                     "children": [
                       {
-                        "class": "Edit",
-                        "name": "edLibSearch",
-                        "placeholder": "Buscar...",
-                        "on_change": "library_search",
-                        "width": 220,
-                        "align": "left",
-                        "style": "search"
+                        "class": "Layout",
+                        "name": "lyLibHeader",
+                        "width": 400,
+                        "height": 22,
+                        "children": [
+                          {
+                            "class": "Label",
+                            "name": "lblRecordings",
+                            "text": "Gravações",
+                            "v_align": "trailing",
+                            "width": 110,
+                            "align": "left",
+                            "style": "h2"
+                          },
+                          {
+                            "class": "Label",
+                            "name": "lblLibMeta",
+                            "v_align": "trailing",
+                            "align": "client",
+                            "margins": [8, 0, 0, 2],
+                            "style": "meta"
+                          }
+                        ]
                       },
                       {
-                        "class": "Button",
-                        "name": "btnLibOpenDir",
-                        "icon": "lib-folder",
-                        "icon_size": 16,
-                        "width": 30,
-                        "align": "left",
-                        "margins": [8, 0, 0, 0],
-                        "style": "tool",
-                        "on_click": "library_open_dir"
-                      },
-                      {
-                        "class": "Button",
-                        "name": "btnLibNewFolder",
-                        "icon": "lib-folder-plus",
-                        "icon_size": 16,
-                        "width": 30,
-                        "align": "left",
-                        "margins": [8, 0, 0, 0],
-                        "style": "tool",
-                        "on_click": "library_new_folder"
-                      },
-                      {
-                        "class": "Button",
-                        "name": "btnLibMerge",
-                        "icon": "lib-merge",
-                        "icon_size": 15,
-                        "width": 30,
-                        "align": "left",
-                        "margins": [8, 0, 0, 0],
-                        "style": "tool",
-                        "on_click": "library_merge"
-                      },
-                      {
-                        "class": "Button",
-                        "name": "btnLibExport",
-                        "icon": "lib-download",
-                        "icon_size": 16,
-                        "width": 30,
-                        "align": "left",
-                        "margins": [8, 0, 0, 0],
-                        "style": "tool",
-                        "on_click": "library_export"
-                      },
-                      {
-                        "class": "Button",
-                        "name": "btnLibDelete",
-                        "icon": "lib-trash",
-                        "icon_size": 16,
-                        "width": 30,
-                        "align": "left",
-                        "margins": [8, 0, 0, 0],
-                        "accepts_drops": true,
-                        "style": "tool",
-                        "on_click": "library_delete",
-                        "on_drag_drop": "library_trash_drop"
+                        "class": "Layout",
+                        "name": "lyLibTools",
+                        "width": 410,
+                        "height": 30,
+                        "children": [
+                          {
+                            "class": "Edit",
+                            "name": "edLibSearch",
+                            "placeholder": "Buscar...",
+                            "on_change": "library_search",
+                            "width": 220,
+                            "align": "left",
+                            "style": "search"
+                          },
+                          {
+                            "class": "Button",
+                            "name": "btnLibOpenDir",
+                            "icon": "lib-folder",
+                            "icon_size": 16,
+                            "width": 30,
+                            "align": "left",
+                            "margins": [8, 0, 0, 0],
+                            "style": "tool",
+                            "on_click": "library_open_dir"
+                          },
+                          {
+                            "class": "Button",
+                            "name": "btnLibNewFolder",
+                            "icon": "lib-folder-plus",
+                            "icon_size": 16,
+                            "width": 30,
+                            "align": "left",
+                            "margins": [8, 0, 0, 0],
+                            "style": "tool",
+                            "on_click": "library_new_folder"
+                          },
+                          {
+                            "class": "Button",
+                            "name": "btnLibMerge",
+                            "icon": "lib-merge",
+                            "icon_size": 15,
+                            "width": 30,
+                            "align": "left",
+                            "margins": [8, 0, 0, 0],
+                            "style": "tool",
+                            "on_click": "library_merge"
+                          },
+                          {
+                            "class": "Button",
+                            "name": "btnLibExport",
+                            "icon": "lib-download",
+                            "icon_size": 16,
+                            "width": 30,
+                            "align": "left",
+                            "margins": [8, 0, 0, 0],
+                            "style": "tool",
+                            "on_click": "library_export"
+                          },
+                          {
+                            "class": "Button",
+                            "name": "btnLibDelete",
+                            "icon": "lib-trash",
+                            "icon_size": 16,
+                            "width": 30,
+                            "align": "left",
+                            "margins": [8, 0, 0, 0],
+                            "accepts_drops": true,
+                            "style": "tool",
+                            "on_click": "library_delete",
+                            "on_drag_drop": "library_trash_drop"
+                          }
+                        ]
                       }
                     ]
                   },

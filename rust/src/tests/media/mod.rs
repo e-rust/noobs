@@ -10,6 +10,7 @@ mod captions;
 mod export;
 mod gen;
 mod ops;
+mod playback;
 mod probe;
 mod util;
 

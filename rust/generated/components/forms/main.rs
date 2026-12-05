@@ -62,6 +62,7 @@ pub struct FrmMain {
     pub lblScreensMeta: Label,
     pub scrDisplays: ScreenLayout,
     pub lyLibrary: Layout,
+    pub flowLibHead: FlowLayout,
     pub lyLibHeader: Layout,
     pub lblRecordings: Label,
     pub lblLibMeta: Label,
@@ -167,6 +168,7 @@ pub struct FrmMainComponents {
     pub lblScreensMeta: Label,
     pub scrDisplays: ScreenLayout,
     pub lyLibrary: Layout,
+    pub flowLibHead: FlowLayout,
     pub lyLibHeader: Layout,
     pub lblRecordings: Label,
     pub lblLibMeta: Label,
@@ -281,6 +283,7 @@ impl FrmMain {
             lblScreensMeta: Label { id: handles::resolve(ui, root, "lblScreensMeta", "Label", &mut problems) },
             scrDisplays: ScreenLayout { id: handles::resolve(ui, root, "scrDisplays", "ScreenLayout", &mut problems) },
             lyLibrary: Layout { id: handles::resolve(ui, root, "lyLibrary", "Layout", &mut problems) },
+            flowLibHead: FlowLayout { id: handles::resolve(ui, root, "flowLibHead", "FlowLayout", &mut problems) },
             lyLibHeader: Layout { id: handles::resolve(ui, root, "lyLibHeader", "Layout", &mut problems) },
             lblRecordings: Label { id: handles::resolve(ui, root, "lblRecordings", "Label", &mut problems) },
             lblLibMeta: Label { id: handles::resolve(ui, root, "lblLibMeta", "Label", &mut problems) },
@@ -385,6 +388,7 @@ impl FrmMain {
             lblScreensMeta: instance.lblScreensMeta,
             scrDisplays: instance.scrDisplays,
             lyLibrary: instance.lyLibrary,
+            flowLibHead: instance.flowLibHead,
             lyLibHeader: instance.lyLibHeader,
             lblRecordings: instance.lblRecordings,
             lblLibMeta: instance.lblLibMeta,
@@ -561,6 +565,7 @@ impl FrmMain {
         match name {
             "lyTimer" => Some(self.lyTimer),
             "lyRecord" => Some(self.lyRecord),
+            "flowLibHead" => Some(self.flowLibHead),
             _ => None,
         }
     }

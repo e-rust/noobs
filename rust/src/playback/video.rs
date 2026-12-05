@@ -680,6 +680,28 @@ pub(super) fn run(path: &str, view: ViewSpec, rx: Receiver<VCmd>, shared: Arc<Sh
                 break;
             }
             match rx.recv_timeout(Duration::from_secs_f64(wait.min(0.005))) {
+                // Vista nova (redimensionar, zoom): refaz o quadro mostrado e segue esperando.
+                // Sair da espera mostrava o próximo antes da hora, e a imagem disparava na
+                // frente do som até congelar.
+                Ok(VCmd::View(mut v)) => {
+                    while let Ok(c) = rx.try_recv() {
+                        match c {
+                            VCmd::View(n) => v = n,
+                            c => {
+                                pending.push(c);
+                                break;
+                            }
+                        }
+                    }
+                    view = v;
+                    lay = layout(d.src_w, d.src_h, &view);
+                    if d.has_held {
+                        present(&mut d, true, &lay, cur, seq);
+                    }
+                    if !pending.is_empty() {
+                        break;
+                    }
+                }
                 Ok(c) => {
                     pending.push(c);
                     break;

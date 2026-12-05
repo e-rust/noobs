@@ -503,6 +503,27 @@ mod tests {
         assert!(c.now() >= 2.79, "parou em {}", c.now());
     }
 
+    /// Redimensionar tocando (uma vista nova a cada poucos ms) não adianta a imagem: ela
+    /// passava na frente do som e congelava até ele alcançar.
+    #[test]
+    fn redimensionar_nao_adianta_o_video() {
+        if !crate::media_tests::dlls() {
+            return;
+        }
+        let p = Playback::open(&crate::media_tests::fixture("h264_2faixas.mkv"), spec(640, 360), Arc::new(|_| {}));
+        let start = Instant::now();
+        let mut ahead = 0.0f64;
+        let mut w = 640;
+        while start.elapsed().as_secs_f64() < 1.5 {
+            w = if w == 640 { 642 } else { 640 };
+            p.set_view(spec(w, 360));
+            std::thread::sleep(std::time::Duration::from_millis(4));
+            ahead = ahead.max(p.shared.position() - p.shared.clock.now());
+        }
+        assert!(p.shared.position() > 0.3, "não tocou: {}", p.shared.position());
+        assert!(ahead < 0.2, "a imagem passou {ahead:.2} s na frente do som");
+    }
+
     #[test]
     fn encaixa_com_tarja() {
         // 3840x2160 num palco 1000x1000: 1000x562, centralizado na vertical.

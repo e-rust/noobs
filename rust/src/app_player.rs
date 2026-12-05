@@ -265,7 +265,7 @@ pub fn open(ui: &mut Ui, id: &str) {
         frm.pnlPlayerLoading.set_visible(ui, true);
         frm.lblPlayerTime.set_text(ui, "00:00 / 00:00");
         frm.lblPlayerClock.set_text(ui, "");
-        frm.lyPlayerClock.set_visible(ui, start_clock >= 0);
+        with(|st| st.start_clock = start_clock);
         frm.pnlPlayerPaused.set_visible(ui, false);
         frm.btnPlay.set_icon(ui, "pl-pause");
         frm.wavPlayer.set_paused(ui, false);
@@ -289,6 +289,7 @@ pub fn open(ui: &mut Ui, id: &str) {
         w.position = 0.0;
     }
     ui.layout();
+    fit_bar(ui);
     let stage = FrmPlayer::components(ui).map(|frm| frm.frmVideo.id).and_then(|id| ui.bounds(id)).map_or((1280.0, 720.0), |b| (b.width, b.height));
     let captions = config::get_config_bool("playerCaptions", false);
     let view = with(|st| {
@@ -770,8 +771,34 @@ fn clamp_pan(st: &mut State) {
     st.pan.1 = st.pan.1.clamp((h - h * st.zoom).min(0.0), 0.0);
 }
 
+/// O menor tamanho da barra de posição: abaixo dele, os botões menos usados saem.
+const SEEK_MIN: f32 = 80.0;
+
+/// Numa janela estreita os controles ficavam uns por cima dos outros: saem, nesta ordem, o
+/// relógio, as informações, as legendas e a velocidade, até a barra de posição caber.
+fn fit_bar(ui: &mut Ui) {
+    let Some(frm) = FrmPlayer::components(ui) else { return };
+    let Some(width) = ui.bounds(frm.pnlPlayer.id).map(|b| b.width) else { return };
+    let size = |ui: &Ui, id: ComponentId| ui.control(id).map_or(0.0, |c| c.width() + c.margins().left + c.margins().right);
+    let fixed = [frm.btnPlay.id, frm.lblPlayerTime.id, frm.btnMute.id, frm.btnFullscreen.id];
+    let pad = ui.control(frm.pnlPlayerBar.id).map_or(0.0, |c| c.padding().left + c.padding().right);
+    let mut room = width - pad - SEEK_MIN - fixed.iter().map(|&id| size(ui, id)).sum::<f32>();
+    room -= ui.control(frm.wavPlayer.id).map_or(0.0, |c| c.margins().left);
+    // Do mais importante ao menos: o que não couber sai, e os seguintes também.
+    let clock = with(|st| st.start_clock >= 0);
+    let optional = [(frm.btnSpeed.id, true), (frm.btnCaptions.id, true), (frm.btnInfo.id, true), (frm.lyPlayerClock.id, clock)];
+    for (id, wanted) in optional {
+        room -= size(ui, id);
+        let show = wanted && room >= 0.0;
+        if let Some(c) = ui.control_mut(id).filter(|c| c.visible() != show) {
+            c.set_visible(show);
+        }
+    }
+}
+
 /// O palco mudou de tamanho (janela, tela cheia, painel).
 pub fn stage_resized(ui: &mut Ui) {
+    fit_bar(ui);
     let Some(b) = FrmPlayer::components(ui).map(|frm| frm.frmVideo.id).and_then(|id| ui.bounds(id)) else { return };
     let changed = with(|st| {
         let new = (b.width, b.height);
@@ -2013,6 +2040,36 @@ mod tests {
         assert_eq!(frm.btnSpeed.text(ui), "2×");
         assert!(!frm.pnlSpeedPop.visible(ui));
         with(|st| st.id.clear());
+    }
+
+    /// Em qualquer largura, nenhum controle da barra fica por cima de outro e a barra de
+    /// posição continua utilizável.
+    #[test]
+    fn the_bar_never_overlaps() {
+        let mut app = app();
+        let ui = &mut app.ui;
+        ui.create_form("frmPlayer").unwrap();
+        setup(ui);
+        let frm = FrmPlayer::components(ui).unwrap();
+        with(|st| st.start_clock = 3600);
+        for width in [1600.0, 700.0, 560.0, 480.0, 417.0, 350.0, 1600.0] {
+            ui.control_mut(frm.form.id).unwrap().set_rect(0.0, 0.0, width, 400.0);
+            ui.layout();
+            stage_resized(ui);
+            ui.layout();
+            let mut shown = Vec::new();
+            for id in ui.children(frm.pnlPlayerBar.id).to_vec() {
+                if ui.control(id).unwrap().visible() {
+                    shown.push(ui.absolute_rect(id).unwrap());
+                }
+            }
+            shown.sort_by(|a, b| a.x.total_cmp(&b.x));
+            for p in shown.windows(2) {
+                assert!(p[0].x + p[0].width <= p[1].x + 0.5, "a {width}: {:?} por cima de {:?}", p[0], p[1]);
+            }
+            assert!(ui.absolute_rect(frm.wavPlayer.id).unwrap().width >= SEEK_MIN - 0.5, "a {width}: barra curta");
+            assert_eq!(frm.lyPlayerClock.visible(ui), width >= 700.0, "o relógio a {width}");
+        }
     }
 
     /// Falas sobrepostas (o microfone longo e o alto-falante curto dentro dele, como no vídeo do
