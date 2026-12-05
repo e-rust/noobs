@@ -108,6 +108,11 @@ impl FrmMain {
         crate::app_library::drop_on_trash(ui);
     }
 
+    /// O Windows trocou entre o claro e o escuro: o NoOBS vai junto, se o tema segue o sistema.
+    pub fn system_theme_changed(&mut self, _ui: &mut Ui, _sender: ComponentId, _args: &EventArgs) {
+        crate::bridge::on_system_theme_changed();
+    }
+
     /// Os itens dos menus de contexto da biblioteca (`pmLib*`).
     pub fn library_menu(&mut self, ui: &mut Ui, sender: ComponentId, _args: &EventArgs) {
         crate::app_library::menu_click(ui, sender);

@@ -31,6 +31,7 @@
           {
             "class": "Panel",
             "name": "pnlUpdate",
+            "height": 96,
             "align": "top",
             "margins": [13, 13, 13, 0],
             "padding": [14, 12, 10, 14],
@@ -68,6 +69,7 @@
                 "name": "lblUpdBody",
                 "v_align": "leading",
                 "wrap": true,
+                "height": 0,
                 "align": "top",
                 "margins": [0, 4, 24, 0],
                 "auto_size": true,
@@ -675,6 +677,12 @@
         "children": [
           {
             "class": "MenuItem",
+            "name": "miRecEdit",
+            "text": "Editar",
+            "on_click": "library_menu"
+          },
+          {
+            "class": "MenuItem",
             "name": "miRecExport",
             "text": "Exportar…",
             "on_click": "library_menu"
@@ -791,6 +799,19 @@
         "class": "FrameTimer",
         "name": "tmrCountdown",
         "on_frame": "main_countdown_frame"
+      },
+      {
+        "class": "ApplicationEvents",
+        "name": "appEvents",
+        "on_appearance_change": "system_theme_changed"
+      },
+      {
+        "class": "ToastStack",
+        "name": "tstMain",
+        "left": 1204,
+        "top": 64,
+        "height": 820,
+        "anchors": ["top", "right", "bottom"]
       }
     ]
   }

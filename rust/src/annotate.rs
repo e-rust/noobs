@@ -214,6 +214,32 @@ impl Mark {
             Mark::Pointer(p) => p.bounds(),
         }
     }
+
+    /// A marca com a imagem noutro tamanho: cada ponto `(x, y)` vai para
+    /// `(x * f + dx, y * f + dy)`, e a espessura (ou o tamanho) acompanha.
+    pub fn rescale(&mut self, f: f32, dx: f32, dy: f32) {
+        let to = |x: &mut f32, y: &mut f32| (*x, *y) = (*x * f + dx, *y * f + dy);
+        match self {
+            Mark::Arrow(a) | Mark::Line(a) => {
+                to(&mut a.x1, &mut a.y1);
+                to(&mut a.x2, &mut a.y2);
+                a.width *= f;
+            }
+            Mark::Rect(r) => {
+                to(&mut r.x1, &mut r.y1);
+                to(&mut r.x2, &mut r.y2);
+                r.width *= f;
+            }
+            Mark::Stroke(s) => {
+                s.points.iter_mut().for_each(|(x, y)| to(x, y));
+                s.width *= f;
+            }
+            Mark::Pointer(p) => {
+                to(&mut p.x, &mut p.y);
+                p.size *= f;
+            }
+        }
+    }
 }
 
 impl Arrow {

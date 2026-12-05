@@ -78,6 +78,7 @@ pub struct FrmMain {
     pub cirRippleGlow: Circle,
     pub cirRipple: Circle,
     pub pmLibRecording: PopupMenu,
+    pub miRecEdit: MenuItem,
     pub miRecExport: MenuItem,
     pub miRecCut: MenuItem,
     pub miRecTranscribe: MenuItem,
@@ -98,6 +99,8 @@ pub struct FrmMain {
     pub miEmptyUp: MenuItem,
     pub tmrRipple: FrameTimer,
     pub tmrCountdown: FrameTimer,
+    pub appEvents: ApplicationEvents,
+    pub tstMain: ToastStack,
     pub data: super::main::Data,
 }
 
@@ -180,6 +183,7 @@ pub struct FrmMainComponents {
     pub cirRippleGlow: Circle,
     pub cirRipple: Circle,
     pub pmLibRecording: PopupMenu,
+    pub miRecEdit: MenuItem,
     pub miRecExport: MenuItem,
     pub miRecCut: MenuItem,
     pub miRecTranscribe: MenuItem,
@@ -200,6 +204,8 @@ pub struct FrmMainComponents {
     pub miEmptyUp: MenuItem,
     pub tmrRipple: FrameTimer,
     pub tmrCountdown: FrameTimer,
+    pub appEvents: ApplicationEvents,
+    pub tstMain: ToastStack,
 }
 
 impl std::ops::Deref for FrmMain {
@@ -291,6 +297,7 @@ impl FrmMain {
             cirRippleGlow: Circle { id: handles::resolve(ui, root, "cirRippleGlow", "Circle", &mut problems) },
             cirRipple: Circle { id: handles::resolve(ui, root, "cirRipple", "Circle", &mut problems) },
             pmLibRecording: PopupMenu { id: handles::resolve(ui, root, "pmLibRecording", "PopupMenu", &mut problems) },
+            miRecEdit: MenuItem { id: handles::resolve(ui, root, "miRecEdit", "MenuItem", &mut problems) },
             miRecExport: MenuItem { id: handles::resolve(ui, root, "miRecExport", "MenuItem", &mut problems) },
             miRecCut: MenuItem { id: handles::resolve(ui, root, "miRecCut", "MenuItem", &mut problems) },
             miRecTranscribe: MenuItem { id: handles::resolve(ui, root, "miRecTranscribe", "MenuItem", &mut problems) },
@@ -311,6 +318,8 @@ impl FrmMain {
             miEmptyUp: MenuItem { id: handles::resolve(ui, root, "miEmptyUp", "MenuItem", &mut problems) },
             tmrRipple: FrameTimer { id: handles::resolve(ui, root, "tmrRipple", "FrameTimer", &mut problems) },
             tmrCountdown: FrameTimer { id: handles::resolve(ui, root, "tmrCountdown", "FrameTimer", &mut problems) },
+            appEvents: ApplicationEvents { id: handles::resolve(ui, root, "appEvents", "ApplicationEvents", &mut problems) },
+            tstMain: ToastStack { id: handles::resolve(ui, root, "tstMain", "ToastStack", &mut problems) },
             data: Default::default(),
         };
         if !problems.is_empty() {
@@ -392,6 +401,7 @@ impl FrmMain {
             cirRippleGlow: instance.cirRippleGlow,
             cirRipple: instance.cirRipple,
             pmLibRecording: instance.pmLibRecording,
+            miRecEdit: instance.miRecEdit,
             miRecExport: instance.miRecExport,
             miRecCut: instance.miRecCut,
             miRecTranscribe: instance.miRecTranscribe,
@@ -412,6 +422,8 @@ impl FrmMain {
             miEmptyUp: instance.miEmptyUp,
             tmrRipple: instance.tmrRipple,
             tmrCountdown: instance.tmrCountdown,
+            appEvents: instance.appEvents,
+            tstMain: instance.tstMain,
         }));
         Ok(Box::new(instance))
     }
@@ -464,6 +476,19 @@ impl FrmMain {
     pub fn get_mut(ui: &mut Ui) -> Option<&mut FrmMain> {
         let form = ui.find_path("frmMain")?;
         ui.form_instance_mut(form)
+    }
+
+    /// O ApplicationEvents deste form com o nome (`None` se não há um ApplicationEvents com ele).
+    pub fn find_application_events(&self, name: &str) -> Option<ApplicationEvents> {
+        match name {
+            "appEvents" => Some(self.appEvents),
+            _ => None,
+        }
+    }
+
+    /// O ApplicationEvents que disparou o evento (`None` se o `sender` não é um ApplicationEvents deste form).
+    pub fn sender_as_application_events(&self, ui: &Ui, sender: ComponentId) -> Option<ApplicationEvents> {
+        self.find_application_events(ui.name(sender)?)
     }
 
     /// O Breadcrumb deste form com o nome (`None` se não há um Breadcrumb com ele).
@@ -624,6 +649,7 @@ impl FrmMain {
     /// O MenuItem deste form com o nome (`None` se não há um MenuItem com ele).
     pub fn find_menu_item(&self, name: &str) -> Option<MenuItem> {
         match name {
+            "miRecEdit" => Some(self.miRecEdit),
             "miRecExport" => Some(self.miRecExport),
             "miRecCut" => Some(self.miRecCut),
             "miRecTranscribe" => Some(self.miRecTranscribe),
@@ -762,5 +788,18 @@ impl FrmMain {
     /// O Taskbar que disparou o evento (`None` se o `sender` não é um Taskbar deste form).
     pub fn sender_as_taskbar(&self, ui: &Ui, sender: ComponentId) -> Option<Taskbar> {
         self.find_taskbar(ui.name(sender)?)
+    }
+
+    /// O ToastStack deste form com o nome (`None` se não há um ToastStack com ele).
+    pub fn find_toast_stack(&self, name: &str) -> Option<ToastStack> {
+        match name {
+            "tstMain" => Some(self.tstMain),
+            _ => None,
+        }
+    }
+
+    /// O ToastStack que disparou o evento (`None` se o `sender` não é um ToastStack deste form).
+    pub fn sender_as_toast_stack(&self, ui: &Ui, sender: ComponentId) -> Option<ToastStack> {
+        self.find_toast_stack(ui.name(sender)?)
     }
 }

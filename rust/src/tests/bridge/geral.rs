@@ -57,6 +57,19 @@ fn player_state_aberto_e_fechado_nao_responde() {
 // ---- tema -------------------------------------------------------------------
 
 #[test]
+fn troca_do_tema_do_windows_so_vale_seguindo_o_sistema() {
+    let _s = begin();
+    send(json!({ "type": "set_theme", "theme": "dark" }));
+    testkit::clear_sent();
+    crate::bridge::on_system_theme_changed();
+    assert!(testkit::last_of("theme").is_none(), "o tema escolhido fica");
+    send(json!({ "type": "set_theme", "theme": "system" }));
+    testkit::clear_sent();
+    crate::bridge::on_system_theme_changed();
+    assert!(testkit::last_of("theme").is_some());
+}
+
+#[test]
 fn tema_aceita_os_tres_valores() {
     let _s = begin();
     for t in ["dark", "light", "system"] {

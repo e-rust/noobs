@@ -428,7 +428,9 @@
       "run_as_admin": "off",
       "close_running": true,
       "run_after_install": true,
-      "data_dir": "{localappdata}\\NoOBS"
+      "data_dir": [
+        "{localappdata}\\NoOBS"
+      ]
     }
   },
   "render": {

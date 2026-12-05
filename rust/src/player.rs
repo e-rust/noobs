@@ -265,6 +265,12 @@ pub fn save_meta_subset(path: &str, obj_json: &str) {
 // Meta de gravação (duração + miniatura)
 // ---------------------------------------------------------------------------
 
+/// Apaga a miniatura do cache: o arquivo mudou (um print editado), e o próximo
+/// [`ensure_recording_meta`] a refaz.
+pub fn forget_thumb(path: &str) {
+    let _ = std::fs::remove_file(cache_dir_for().join(format!("{}.jpg", hash_name(path))));
+}
+
 /// Garante duração e miniatura cacheadas. Duração: do `<hash>.json` ou do Probe
 /// (e guarda); miniatura: `extract_frame_jpeg` a ~10% (altura 240; o card tem
 /// ~212×122 com object-fit:cover). Worker. Devolve `(duração_s, arquivo_da_miniatura)`.

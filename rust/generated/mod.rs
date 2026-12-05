@@ -166,6 +166,7 @@ pub fn register(ui: &mut Ui) {
     ui.register_handler("frmMain.library_menu", aylis::prelude::instances::form_handler(FrmMain::library_menu));
     ui.register_handler("frmMain.main_ripple_frame", aylis::prelude::instances::form_handler(FrmMain::main_ripple_frame));
     ui.register_handler("frmMain.main_countdown_frame", aylis::prelude::instances::form_handler(FrmMain::main_countdown_frame));
+    ui.register_handler("frmMain.system_theme_changed", aylis::prelude::instances::form_handler(FrmMain::system_theme_changed));
     ui.register_form_class("frmSettings", FrmSettings::bind);
     ui.register_handler("frmSettings.settings_close", aylis::prelude::instances::form_handler(FrmSettings::settings_close));
     ui.register_handler("frmSettings.settings_tab", aylis::prelude::instances::form_handler(FrmSettings::settings_tab));

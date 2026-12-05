@@ -112,6 +112,16 @@
                   },
                   {
                     "class": "Button",
+                    "name": "btnViewEdit",
+                    "text": "Editar",
+                    "width": 68,
+                    "align": "right",
+                    "margins": [12, 0, 0, 0],
+                    "style": "pl_speed",
+                    "hint": "Editar o print: recortar e desenhar (E)"
+                  },
+                  {
+                    "class": "Button",
                     "name": "btnViewFit",
                     "text": "Ajustar",
                     "width": 68,

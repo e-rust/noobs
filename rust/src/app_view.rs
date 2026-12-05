@@ -138,6 +138,7 @@ pub fn main_covered(ui: &Ui) -> bool {
         || shown(g::FrmPlayer::components(ui).map(|frm| frm.form))
         || shown(g::FrmExport::components(ui).map(|frm| frm.form))
         || shown(g::FrmViewer::components(ui).map(|frm| frm.form))
+        || crate::print_editor::is_editing()
 }
 
 /// Mostra ou esconde uma tela (`FrmPlayer::components(ui).map(|frm| frm.form)`...).
@@ -158,13 +159,17 @@ fn apply_theme(ui: &mut Ui, dark: bool) {
     }
 }
 
-/// Um aviso no canto de cima à direita (âmbar nos avisos). Um aviso com o
+/// Um aviso à direita, abaixo do fechar das telas (o `tstMain`; âmbar nos avisos). Um aviso com o
 /// MESMO título já na tela só renova o prazo (o hot-plug de USB dispara o
 /// refresh de áudio e o de webcam juntos).
 pub fn show_toast(title: &str, msg: &str, warn: bool, ttl_ms: u32) {
     let (title, msg) = (title.to_owned(), msg.to_owned());
     let ttl = if ttl_ms == 0 { TOAST_TTL_MS } else { ttl_ms };
     with_ui(move |ui| {
+        // Por cima da tela aberta (o visualizador, a edição...), que entrou na janela depois.
+        if let Some(frm) = g::FrmMain::components(ui) {
+            let _ = ui.set_child_index(frm.tstMain.id, usize::MAX);
+        }
         notify(ui, &title, &msg, if warn { ToastKind::Warning } else { ToastKind::Info }, ttl);
     });
 }
@@ -199,7 +204,10 @@ impl View for AylisView {
             if crate::app_player::is_open() {
                 crate::app_player::close(ui);
             }
-            crate::app_viewer::close(ui);
+            // Uma edição não salva espera a janela voltar, com o visualizador atrás dela.
+            if !crate::print_editor::is_editing() {
+                crate::app_viewer::close(ui);
+            }
             // Escondida, a janela não desenha quadros: a onda do botão pararia no meio.
             crate::app_main::end_ripple(ui);
         });

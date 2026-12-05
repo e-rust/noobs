@@ -6,6 +6,7 @@ pub struct FrmPrint {
     pub form: Form,
     pub wsShot: WindowSettings,
     pub imgShot: Image,
+    pub imgShotEdit: Image,
     pub pnlShotStage: Panel,
     pub lyShotTexts: Layout,
     pub pnlShotBar: Panel,
@@ -20,6 +21,7 @@ pub struct FrmPrintComponents {
     pub form: Form,
     pub wsShot: WindowSettings,
     pub imgShot: Image,
+    pub imgShotEdit: Image,
     pub pnlShotStage: Panel,
     pub lyShotTexts: Layout,
     pub pnlShotBar: Panel,
@@ -43,6 +45,7 @@ impl FrmPrint {
             form: Form { id: root },
             wsShot: WindowSettings { id: handles::resolve(ui, root, "wsShot", "WindowSettings", &mut problems) },
             imgShot: Image { id: handles::resolve(ui, root, "imgShot", "Image", &mut problems) },
+            imgShotEdit: Image { id: handles::resolve(ui, root, "imgShotEdit", "Image", &mut problems) },
             pnlShotStage: Panel { id: handles::resolve(ui, root, "pnlShotStage", "Panel", &mut problems) },
             lyShotTexts: Layout { id: handles::resolve(ui, root, "lyShotTexts", "Layout", &mut problems) },
             pnlShotBar: Panel { id: handles::resolve(ui, root, "pnlShotBar", "Panel", &mut problems) },
@@ -56,6 +59,7 @@ impl FrmPrint {
             form: instance.form,
             wsShot: instance.wsShot,
             imgShot: instance.imgShot,
+            imgShotEdit: instance.imgShotEdit,
             pnlShotStage: instance.pnlShotStage,
             lyShotTexts: instance.lyShotTexts,
             pnlShotBar: instance.pnlShotBar,
@@ -118,6 +122,7 @@ impl FrmPrint {
     pub fn find_image(&self, name: &str) -> Option<Image> {
         match name {
             "imgShot" => Some(self.imgShot),
+            "imgShotEdit" => Some(self.imgShotEdit),
             _ => None,
         }
     }

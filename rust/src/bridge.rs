@@ -583,6 +583,13 @@ pub fn push_theme() {
     view::call(move |v| v.theme(dark, &pref));
 }
 
+/// O tema do Windows mudou com o NoOBS aberto.
+pub fn on_system_theme_changed() {
+    if config::get_config_str("theme", "system") == "system" {
+        push_theme();
+    }
+}
+
 pub fn handle_set_theme(theme: &str) {
     if !matches!(theme, "dark" | "light" | "system") {
         return;
@@ -615,7 +622,7 @@ pub use export::export_in_use;
 pub use folders::{
     handle_create_folder, handle_delete_folder, handle_merge_recordings, handle_move_items, handle_open_folder, handle_rename_folder,
 };
-pub use library::{is_path_in_record_dir, is_recording_ext};
+pub use library::{delete_to_recycle_bin, is_path_in_record_dir, is_recording_ext, push_recording_meta, push_recordings};
 pub use library::{check_print, handle_delete_recording, handle_open_record_dir, handle_rename_recording, prints_in_library, push_print_added};
 pub use transcribe::{handle_search_transcripts, handle_transcribe_recording};
 pub use library::{handle_request_video_info, handle_request_waveform, resolve_recording_start_clock_sec as recording_start_clock_sec};

@@ -254,7 +254,7 @@ fn file_path(dir: &Path) -> PathBuf {
     file_path_at(dir, &chrono::Local::now().format("%Y-%m-%d %H-%M-%S").to_string())
 }
 
-fn file_path_at(dir: &Path, stamp: &str) -> PathBuf {
+pub fn file_path_at(dir: &Path, stamp: &str) -> PathBuf {
     let mut path = dir.join(format!("{stamp}.png"));
     let mut n = 2;
     while path.exists() {
@@ -273,7 +273,7 @@ fn save_png(shot: &Shot, dir: &Path) -> Result<PathBuf, String> {
 }
 
 /// `CF_DIB` (BGRA 32 bpp, linhas de baixo pra cima, que é o que todo app lê).
-fn copy_to_clipboard(shot: &Shot) -> bool {
+pub fn copy_to_clipboard(shot: &Shot) -> bool {
     let (w, h) = (shot.area.w, shot.area.h);
     let header = BITMAPINFOHEADER {
         biSize: size_of::<BITMAPINFOHEADER>() as u32,

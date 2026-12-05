@@ -3,6 +3,8 @@
 //! área de trabalho virtual inteira (todos os monitores) com 1 unidade = 1 pixel físico.
 //!
 //! * `imgShot`: a tela congelada no instante do atalho (o print), nítida;
+//! * `imgShotEdit`: o print já salvo, ao editar um da galeria ([`start_edit`]): aí o form fica
+//!   dentro da janela do NoOBS, como o visualizador, e não por cima da tela;
 //! * `pnlShotStage`: por cima dela, o escurecido fora da área, a borda tracejada, as alças, o
 //!   rótulo do tamanho, as marcas (setas, linhas, retângulos, lápis, marca-texto e ponteiros do
 //!   mouse) e a dica do botão sob o mouse; recebe o mouse (escolher a área, mexer nela,
@@ -24,7 +26,7 @@
 //! tamanho da fonte ou o do ponteiro; com o Ponteiro, o Shift+roda gira de 15 em 15°. A
 //! ferramenta, a cor, os tamanhos, o estilo e o ponteiro (qual, tamanho e giro) ficam no config.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use aylis::prelude::*;
 
@@ -112,7 +114,8 @@ impl Tool {
 }
 
 /// Os ícones da barra (traço, grade 24).
-const ICONS: [(&str, &str); 15] = [
+const ICONS: [(&str, &str); 16] = [
+    ("shot-save-copy", "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z M14 2v6h6 M12 12v6 M9 15h6"),
     ("shot-pen", "M21.17 6.81a2.82 2.82 0 0 0-3.99-3.99L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.62l4.35-1.32a2 2 0 0 0 .83-.5z"),
     ("shot-line", "M5 19L19 5"),
     ("shot-arrow", "M5 19L19 5 M9 5h10v10"),
@@ -239,6 +242,67 @@ impl Bar {
     }
 }
 
+/// Um print já salvo no editor: o tamanho da imagem (pixels), onde ela está no form e quantas
+/// unidades do form tem cada pixel dela (menos quando ela é maior que a janela).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Edit {
+    w: i32,
+    h: i32,
+    rect: RectF,
+    scale: f32,
+}
+
+impl Edit {
+    /// A imagem `w`×`h` no meio de `room` (form), na escala `real` ou, se não couber, reduzida.
+    fn fit(w: i32, h: i32, room: RectF, real: f32) -> Edit {
+        let (fw, fh) = (w as f32, h as f32);
+        let scale = (room.width / fw).min(room.height / fh).min(real);
+        let (rw, rh) = (fw * scale, fh * scale);
+        let rect = RectF::new((room.x + (room.width - rw) / 2.0).round(), (room.y + (room.height - rh) / 2.0).round(), rw, rh);
+        Edit { w, h, rect, scale }
+    }
+
+    /// A área `sel` (form) em pixels inteiros da imagem.
+    fn pixels(&self, sel: RectF) -> AreaRect {
+        let span = |a: f32, b: f32, n: i32| {
+            let start = ((a / self.scale).round() as i32).clamp(0, n - 1);
+            (start, ((b / self.scale).round() as i32).clamp(start + 1, n) - start)
+        };
+        let (x, w) = span(sel.x - self.rect.x, sel.right() - self.rect.x, self.w);
+        let (y, h) = span(sel.y - self.rect.y, sel.bottom() - self.rect.y, self.h);
+        AreaRect { x, y, w, h }
+    }
+
+    /// Onde os pixels `a` da imagem estão no form.
+    fn on_form(&self, a: AreaRect) -> RectF {
+        let k = self.scale;
+        RectF::new(self.rect.x + a.x as f32 * k, self.rect.y + a.y as f32 * k, a.w as f32 * k, a.h as f32 * k)
+    }
+}
+
+/// Até onde a área vai: o form inteiro ou, editando um print salvo, a imagem dele.
+fn limits(s: &State) -> RectF {
+    s.edit.map_or(RectF::new(0.0, 0.0, s.size.0, s.size.1), |e| e.rect)
+}
+
+/// O ponto `p` preso na imagem do print sendo editado (no print da tela, como veio).
+fn inside(s: &State, p: PointF) -> PointF {
+    s.edit.map_or(p, |e| PointF::new(p.x.clamp(e.rect.x, e.rect.right()), p.y.clamp(e.rect.y, e.rect.bottom())))
+}
+
+/// O pedaço `tw`×`th` do canto da imagem `w`×`h`: o desenho arredonda o tamanho para cima e
+/// pode vir com uma linha ou coluna a mais. `None`: a imagem não é desse tamanho.
+fn trim(w: u32, h: u32, rgba: Vec<u8>, tw: i32, th: i32) -> Option<Vec<u8>> {
+    let (w, h, tw, th) = (w as usize, h as usize, usize::try_from(tw).ok()?, usize::try_from(th).ok()?);
+    if (w, h) == (tw, th) {
+        return Some(rgba);
+    }
+    if !(tw..=tw + 1).contains(&w) || !(th..=th + 1).contains(&h) {
+        return None;
+    }
+    Some(rgba.chunks_exact(w * 4).take(th).flat_map(|row| &row[..tw * 4]).copied().collect())
+}
+
 /// Um texto do print: o Memo e o que ele usa (a cor, o tamanho e o estilo).
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct TextMark {
@@ -264,6 +328,9 @@ struct State {
     stage: Option<ComponentId>,
     texts: Option<ComponentId>,
     bar_id: Option<ComponentId>,
+    /// Editando um print já salvo: onde a imagem dele está ([`start_edit`]) e quem a mostra.
+    edit: Option<Edit>,
+    image: Option<ComponentId>,
     /// O canto da área de trabalho virtual (form → tela) e o tamanho do form.
     origin: (i32, i32),
     size: (f32, f32),
@@ -312,12 +379,33 @@ struct State {
     esc_down: bool,
 }
 
+/// Os dois editores: o do print da tela e o da edição de um print salvo, que fica dentro da
+/// janela do NoOBS. Cada um com o seu estado: dá para tirar um print com uma edição aberta.
+const SHOT: usize = 0;
+const EDIT: usize = 1;
+
 thread_local! {
-    static ST: RefCell<State> = RefCell::new(State::default());
+    static ST: [RefCell<State>; 2] = Default::default();
+    /// De qual editor é o que está rodando agora ([`at`]).
+    static WHICH: Cell<usize> = const { Cell::new(SHOT) };
 }
 
 fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
-    ST.with(|s| f(&mut s.borrow_mut()))
+    ST.with(|s| f(&mut s[WHICH.get()].borrow_mut()))
+}
+
+/// Roda `f` no editor `which`.
+fn at<R>(which: usize, f: impl FnOnce() -> R) -> R {
+    let before = WHICH.replace(which);
+    let out = f();
+    WHICH.set(before);
+    out
+}
+
+/// Liga um evento do editor de agora: o handler roda no estado dele.
+fn on(ui: &mut Ui, id: ComponentId, event: &str, handler: impl Fn(&mut Ui, ComponentId, &EventArgs) + 'static) {
+    let which = WHICH.get();
+    ui.on(id, event, move |ui, sender, args| at(which, || handler(ui, sender, args)));
 }
 
 #[cfg(test)]
@@ -325,13 +413,27 @@ thread_local! {
     static TEST_SHOT: std::cell::Cell<Option<OnShot>> = const { std::cell::Cell::new(None) };
 }
 
-/// O editor aberto agora?
+/// O editor do print da tela aberto agora? (A edição de um print salvo não conta.)
 pub fn is_active() -> bool {
     #[cfg(test)]
     if TEST_SHOT.with(|p| p.get().is_some()) {
         return true;
     }
-    with(|s| s.open)
+    at(SHOT, || with(|s| s.open))
+}
+
+/// Um print salvo sendo editado na janela do NoOBS?
+pub fn is_editing() -> bool {
+    at(EDIT, || with(|s| s.open))
+}
+
+/// O teclado da janela do NoOBS com uma edição aberta. `true`: a tecla era dela.
+pub fn edit_key(ui: &mut Ui, k: &KeyEvent) -> bool {
+    let open = is_editing();
+    if open {
+        at(EDIT, || key_down(ui, k));
+    }
+    open
 }
 
 /// Teste: termina o editor aberto pelo atalho como se o usuário tivesse cancelado.
@@ -382,6 +484,132 @@ pub fn start(on_shot: OnShot, rgba: Vec<u8>, w: i32, h: i32, preset: Option<Area
     }
 }
 
+/// Abre o editor num print já salvo (`rgba`, `w`×`h`), dentro da janela do NoOBS, com a
+/// imagem inteira escolhida: as mesmas ferramentas, e a área vira o recorte. O resultado sai
+/// no tamanho real da imagem, com a `area` em pixels dela. `false`: já há uma edição aberta.
+pub fn start_edit(on_shot: OnShot, rgba: Vec<u8>, w: i32, h: i32) -> bool {
+    if is_editing() || w <= 0 || h <= 0 || rgba.len() != w as usize * h as usize * 4 {
+        return false;
+    }
+    #[cfg(test)]
+    {
+        crate::testkit::record_effect(format!("print_editor:edit:{w}x{h}"));
+        TEST_SHOT.with(|p| p.set(Some(on_shot)));
+        return true;
+    }
+    #[allow(unreachable_code)]
+    {
+        let Some(main) = crate::app_view::main_form() else { return false };
+        at(EDIT, || with(|s| {
+            s.open = true;
+            s.on_shot = Some(on_shot);
+        }));
+        crate::app_view::with_ui(move |ui| at(EDIT, || {
+            if let Err(e) = open_edit(ui, main, rgba, w, h) {
+                log!("Print: a edicao nao abriu ({e}).");
+                cancel(ui);
+            }
+        }));
+        true
+    }
+}
+
+/// Onde a imagem editada pode ficar na janela de `size`: sobra lugar para o rótulo do tamanho
+/// em cima e a barra embaixo.
+fn room(size: (f32, f32)) -> RectF {
+    RectF::new(24.0, 40.0, (size.0 - 48.0).max(50.0), (size.1 - 104.0).max(50.0))
+}
+
+/// O maior zoom da edição: um pixel da imagem num pixel da tela.
+fn real_scale() -> f32 {
+    1.0 / crate::app_player::window_scale()
+}
+
+/// O editor dentro do form `parent` (a janela do NoOBS), por cima de tudo, com o print salvo
+/// inteiro escolhido.
+fn open_edit(ui: &mut Ui, parent: ComponentId, rgba: Vec<u8>, w: i32, h: i32) -> Result<(), String> {
+    register_icons(ui);
+    let f = FrmPrint::create_in(ui, parent).map_err(|e| e.to_string())?;
+    let form = f.form.id;
+    f.form.set_align(ui, Align::Contents);
+    f.form.set_visible(ui, true);
+    f.imgShot.set_visible(ui, false);
+    ui.layout();
+    let size = ui.bounds(form).map_or((1280.0, 720.0), |b| (b.width, b.height));
+    attach(ui, &f, (0, 0), size, 1.0);
+    let edit = Edit::fit(w, h, room(size), real_scale());
+    if let Some(v) = ui.get_mut::<ImageView>(f.imgShotEdit.id) {
+        v.set_picture(Some(aylis::prelude::Image::rgba(w as u32, h as u32, rgba)));
+    }
+    f.imgShotEdit.set_visible(ui, true);
+    with(|s| {
+        s.image = Some(f.imgShotEdit.id);
+        s.edit = Some(edit);
+        s.editing = true;
+    });
+    place_image(ui, edit);
+    set_selection(ui, Some(edit.rect));
+    refresh_bar(ui);
+    damage_stage(ui);
+    ui.set_focus(f.pnlShotStage.id);
+    on(ui, f.pnlShotStage.id, "on_resize", |ui, _, _| refit(ui));
+    log!("Print: editando um salvo de {w}x{h} (escala {:.3}).", edit.scale);
+    Ok(())
+}
+
+fn place_image(ui: &mut Ui, edit: Edit) {
+    if let Some(cb) = with(|s| s.image).and_then(|id| ui.control_mut(id)) {
+        cb.set_rect(edit.rect.x, edit.rect.y, edit.rect.width, edit.rect.height);
+    }
+}
+
+/// A janela mudou de tamanho: a imagem editada se ajusta, e a área, as marcas e os textos vão
+/// junto.
+fn refit(ui: &mut Ui) {
+    let Some((form, old, before)) = with(|s| Some((s.form?, s.edit?, s.size))) else { return };
+    let Some(size) = ui.bounds(form).map(|b| (b.width, b.height)).filter(|s| *s != before && s.0 > 0.0 && s.1 > 0.0) else { return };
+    let new = Edit::fit(old.w, old.h, room(size), real_scale());
+    let f = new.scale / old.scale;
+    let (dx, dy) = (new.rect.x - old.rect.x * f, new.rect.y - old.rect.y * f);
+    let texts = with(|s| {
+        s.size = size;
+        s.edit = Some(new);
+        // O arrasto em andamento acaba; refazendo a área, a de antes volta.
+        s.drawing = None;
+        s.stroke = None;
+        s.adjust = None;
+        s.pointer_at = None;
+        if s.anchor.take().is_some() {
+            s.sel = s.prev_sel.take();
+            s.editing = s.sel.is_some();
+        }
+        s.sel = s.sel.map(|r| RectF::new(r.x * f + dx, r.y * f + dy, r.width * f, r.height * f));
+        s.texts_at = (s.texts_at.0 * f + dx, s.texts_at.1 * f + dy);
+        let mut texts = Vec::new();
+        for item in &mut s.items {
+            match item {
+                Item::Mark(m) => m.rescale(f, dx, dy),
+                Item::Text(t) => {
+                    t.size *= f;
+                    texts.push(*t);
+                }
+            }
+        }
+        texts
+    });
+    place_image(ui, new);
+    for t in texts {
+        if let Some(cb) = ui.control_mut(t.memo) {
+            let (x, y) = (cb.left() * f, cb.top() * f);
+            cb.set_position(x, y);
+        }
+        style_memo(ui, &t);
+    }
+    place_texts(ui);
+    damage_stage(ui);
+    refresh_bar(ui);
+}
+
 /// Pixels físicos por pixel lógico do sistema.
 fn system_scale() -> f32 {
     // SAFETY: sem argumentos nem efeito colateral.
@@ -389,13 +617,35 @@ fn system_scale() -> f32 {
     dpi.max(96) as f32 / 96.0
 }
 
-/// Monta o form do print, liga os eventos e mostra.
-fn open(ui: &mut Ui, rgba: Vec<u8>, w: i32, h: i32, origin: (i32, i32), k: f32, preset: Option<AreaRect>) -> Result<ComponentId, String> {
+fn register_icons(ui: &mut Ui) {
     for (name, d) in ICONS {
         let _ = ui.register_icon_svg(name, d, "", 24.0);
     }
+}
+
+/// O editor de agora passa a ser o form `f`: o estado do começo e os eventos.
+fn attach(ui: &mut Ui, f: &crate::generated::FrmPrintComponents, origin: (i32, i32), size: (f32, f32), k: f32) {
+    with(|s| {
+        s.open = true;
+        s.form = Some(f.form.id);
+        s.stage = Some(f.pnlShotStage.id);
+        s.texts = Some(f.lyShotTexts.id);
+        s.bar_id = Some(f.pnlShotBar.id);
+        s.origin = origin;
+        s.size = size;
+        s.k = k;
+        reset(s);
+    });
+    wire(ui, f);
+    let _ = ui.set_prop(f.pnlShotBar.id, "visible", false);
+}
+
+/// Monta o form do print, liga os eventos e mostra.
+fn open(ui: &mut Ui, rgba: Vec<u8>, w: i32, h: i32, origin: (i32, i32), k: f32, preset: Option<AreaRect>) -> Result<ComponentId, String> {
+    register_icons(ui);
     let form = FrmPrint::create(ui).map_err(|e| e.to_string())?;
-    let f = FrmPrint::components(ui).ok_or("os componentes do frmPrint")?;
+    // Pelo id: com uma edição aberta na janela, há dois frmPrint.
+    let f = FrmPrint::components_of(ui, form).ok_or("os componentes do frmPrint")?;
     let (fw, fh) = (w as f32, h as f32);
     if let Some(cb) = ui.control_mut(form) {
         cb.set_size(fw, fh);
@@ -403,19 +653,7 @@ fn open(ui: &mut Ui, rgba: Vec<u8>, w: i32, h: i32, origin: (i32, i32), k: f32, 
     if let Some(v) = ui.get_mut::<ImageView>(f.imgShot.id) {
         v.set_picture(Some(aylis::prelude::Image::rgba(w as u32, h as u32, rgba)));
     }
-    with(|s| {
-        s.open = true;
-        s.form = Some(form);
-        s.stage = Some(f.pnlShotStage.id);
-        s.texts = Some(f.lyShotTexts.id);
-        s.bar_id = Some(f.pnlShotBar.id);
-        s.origin = origin;
-        s.size = (fw, fh);
-        s.k = k;
-        reset(s);
-    });
-    wire(ui, &f);
-    let _ = ui.set_prop(f.pnlShotBar.id, "visible", false);
+    attach(ui, &f, origin, (fw, fh), k);
     // Sem a animação do Windows ao abrir: o `wsShot` do form (`animation` desligado) vale ao
     // criar a janela, antes de ela aparecer; o editor aparece na hora sobre a tela congelada.
     // Sem dona: com o `show`, o Aylis faz a janela do print ser possuída pela do form aberto
@@ -438,9 +676,10 @@ fn open(ui: &mut Ui, rgba: Vec<u8>, w: i32, h: i32, origin: (i32, i32), k: f32, 
     Ok(form)
 }
 
-/// Começo de um print: sem área nem marcas; a ferramenta, a cor e os tamanhos do último
-/// (na primeira vez, os do config).
+/// Começo de um print: sem área nem marcas; a ferramenta, a cor e os tamanhos do último (os
+/// do config: o outro editor pode ter mudado).
 fn reset(s: &mut State) {
+    s.edit = None;
     s.anchor = None;
     s.sel = None;
     s.prev_sel = None;
@@ -460,9 +699,7 @@ fn reset(s: &mut State) {
     s.esc_down = false;
     s.pointer_at = None;
     pt::reload_own();
-    if !s.prefs {
-        load_prefs(s);
-    }
+    load_prefs(s);
 }
 
 /// As escolhas do editor (a ferramenta, a cor, a espessura, o tamanho e o estilo do texto)
@@ -529,7 +766,14 @@ fn close(ui: &mut Ui) -> Option<OnShot> {
         s.bar = None;
         out
     });
-    if let Some(form) = form {
+    if WHICH.get() == EDIT {
+        // A edição é um pedaço da janela do NoOBS: sai dela, e o teclado volta ao visualizador.
+        if let Some(form) = form {
+            ui.free(form);
+            ui.invalidate();
+        }
+        crate::app_viewer::focus(ui);
+    } else if let Some(form) = form {
         ui.close(form);
         // Sem trazer a janela principal para a frente: ao fechar um form, o Aylis pede para
         // ativar a dona dele ou o último form aberto (a principal, mesmo atrás de outras
@@ -552,7 +796,7 @@ fn cancel(ui: &mut Ui) {
 /// sem a moldura, a barra e o cursor).
 fn finish(ui: &mut Ui, action: ShotAction) {
     end_typing(ui);
-    let (sel, origin, form, bar, n) = with(|s| (s.sel, s.origin, s.form, s.bar_id, s.items.len()));
+    let (sel, origin, form, bar, n, edit) = with(|s| (s.sel, s.origin, s.form, s.bar_id, s.items.len(), s.edit));
     let (Some(sel), Some(form)) = (sel, form) else { return };
     with(|s| {
         s.exporting = true;
@@ -562,11 +806,19 @@ fn finish(ui: &mut Ui, action: ShotAction) {
         let _ = ui.set_prop(bar, "visible", false);
     }
     ui.layout();
-    let image = ui.render_rgba(form, sel, 1.0);
+    // Um print salvo sai no tamanho real dele, mesmo reduzido na tela.
+    let (sel, area, scale) = match edit {
+        Some(e) => {
+            let px = e.pixels(sel);
+            (e.on_form(px), px, 1.0 / e.scale)
+        }
+        None => (sel, AreaRect { x: sel.x.round() as i32 + origin.0, y: sel.y.round() as i32 + origin.1, w: sel.width.round() as i32, h: sel.height.round() as i32 }, 1.0),
+    };
+    let image = ui.render_rgba(form, sel, scale);
     with(|s| s.exporting = false);
-    let area = AreaRect { x: sel.x.round() as i32 + origin.0, y: sel.y.round() as i32 + origin.1, w: sel.width.round() as i32, h: sel.height.round() as i32 };
+    let (w, h) = (area.w, area.h);
     let cb = close(ui);
-    let Some((w, h, rgba)) = image.filter(|(w, h, _)| *w as i32 == area.w && *h as i32 == area.h) else {
+    let Some(rgba) = image.and_then(|(iw, ih, rgba)| trim(iw, ih, rgba, w, h)) else {
         log!("Print: a imagem da area {}x{} nao saiu do desenho.", area.w, area.h);
         crate::app_view::show_toast(&lang::tr("Erro"), &lang::tr("Não foi possível capturar a tela."), true, 0);
         if let Some(cb) = cb {
@@ -757,6 +1009,7 @@ fn tip_key(s: &State, b: ShotButton) -> Option<&'static str> {
         }
         ShotButton::Cancel => "Cancelar (Esc)",
         ShotButton::Copy => "Copiar (Ctrl+C)",
+        ShotButton::SaveOpen if s.edit.is_some() => "Salvar como cópia (Shift+Enter)",
         ShotButton::SaveOpen => "Salvar e abrir (Shift+Enter)",
         ShotButton::Save => "Salvar (Enter)",
         ShotButton::Color(_) | ShotButton::Hue | ShotButton::PointerKind(_) | ShotButton::PointerOwn => return None,
@@ -804,7 +1057,7 @@ fn damage_stage_part(ui: &mut Ui, r: RectF) {
 fn selection_edges(old: Option<RectF>, new: Option<RectF>, k: f32) -> Vec<RectF> {
     let (a, b) = match (old, new) {
         (Some(a), Some(b)) => (a, b),
-        (Some(r), None) | (None, Some(r)) => return vec![r.inflate(handle_px(k)), label(r, k).1.inflate(2.0)],
+        (Some(r), None) | (None, Some(r)) => return vec![r.inflate(handle_px(k)), label(r, k).1.inflate(sx(k, 16.0))],
         (None, None) => return Vec::new(),
     };
     let step = (b.x - a.x).abs().max((b.y - a.y).abs()).max((b.right() - a.right()).abs()).max((b.bottom() - a.bottom()).abs());
@@ -816,7 +1069,7 @@ fn selection_edges(old: Option<RectF>, new: Option<RectF>, k: f32) -> Vec<RectF>
         out.push(RectF::new(o.x, r.bottom() - band, o.width, 2.0 * band));
         out.push(RectF::new(o.x, o.y, 2.0 * band, o.height));
         out.push(RectF::new(r.right() - band, o.y, 2.0 * band, o.height));
-        out.push(label(r, k).1.inflate(2.0));
+        out.push(label(r, k).1.inflate(sx(k, 16.0)));
     }
     out
 }
@@ -943,7 +1196,7 @@ fn round_box(canvas: &mut dyn Canvas, r: RectF, radius: f32, fill: u32, border: 
 /// e a dica.
 fn paint_stage(canvas: &mut dyn Canvas, ctx: &PaintCtx<'_>) {
     ST.with(|st| {
-        let Ok(s) = st.try_borrow() else { return };
+        let Ok(s) = st[WHICH.get()].try_borrow() else { return };
         let full = RectF::new(0.0, 0.0, ctx.rect.width, ctx.rect.height);
         let dim = Brush::Solid(Color::rgba(0, 0, 0, DIM_ALPHA));
         let Some(r) = s.sel else {
@@ -994,7 +1247,10 @@ fn paint_stage(canvas: &mut dyn Canvas, ctx: &PaintCtx<'_>) {
             }
         }
         // O tamanho, em px físicos (o do print).
-        let (text, lr) = label(r, k);
+        let (mut text, lr) = label(r, k);
+        if let Some(px) = s.edit.map(|e| e.pixels(r)) {
+            text = format!("{} × {}", px.w, px.h);
+        }
         let style = text_style(sx(k, 12.0), 0xFFE6_E6E6, TextAlign::Center);
         let tw = canvas.measure_text(&text, &style).width;
         let lr = RectF::new(lr.x, lr.y, tw + 2.0 * sx(k, 7.0), lr.height);
@@ -1015,7 +1271,7 @@ fn paint_stage(canvas: &mut dyn Canvas, ctx: &PaintCtx<'_>) {
 /// A barra e o seletor de cores (o controle da barra cobre os dois).
 fn paint_bar(canvas: &mut dyn Canvas, ctx: &PaintCtx<'_>) {
     ST.with(|st| {
-        let Ok(s) = st.try_borrow() else { return };
+        let Ok(s) = st[WHICH.get()].try_borrow() else { return };
         let Some(bar) = &s.bar else { return };
         let area = bar.area();
         let k = s.k;
@@ -1050,7 +1306,7 @@ fn paint_bar(canvas: &mut dyn Canvas, ctx: &PaintCtx<'_>) {
                 ShotButton::Tool(t) => Some((t.icon(), if s.tool == Some(t) { GREEN_HOVER } else { ICON })),
                 ShotButton::Undo => Some(("shot-undo", ICON)),
                 ShotButton::Copy => Some(("shot-copy", ICON)),
-                ShotButton::SaveOpen => Some(("shot-open", ICON)),
+                ShotButton::SaveOpen => Some((if s.edit.is_some() { "shot-save-copy" } else { "shot-open" }, ICON)),
                 ShotButton::Save => Some(("shot-save", WHITE)),
                 ShotButton::Cancel => Some(("shot-close", ICON)),
                 ShotButton::Smaller => Some(("shot-minus", ICON)),
@@ -1250,14 +1506,22 @@ fn end_typing(ui: &mut Ui) {
 }
 
 fn wire_memo(ui: &mut Ui, memo: ComponentId) {
-    ui.on(memo, "on_enter", move |ui, _, _| text_entered(ui, memo));
-    ui.on(memo, "on_exit", move |ui, _, _| {
+    // A janela do NoOBS só vê a tecla depois do Memo: o Esc, o Enter e os estilos vêm antes.
+    if WHICH.get() == EDIT {
+        on(ui, memo, "on_key_down", |ui, _, args| {
+            if let EventArgs::Key(k) = args {
+                key_down(ui, k);
+            }
+        });
+    }
+    on(ui, memo, "on_enter", move |ui, _, _| text_entered(ui, memo));
+    on(ui, memo, "on_exit", move |ui, _, _| {
         if with(|s| s.open && s.typing == Some(memo)) {
             finish_text(ui, memo);
             refresh_bar(ui);
         }
     });
-    ui.on(memo, "on_wheel", |ui, _, args| {
+    on(ui, memo, "on_wheel", |ui, _, args| {
         if let EventArgs::Wheel(e) = args {
             wheel_steps(ui, wheel_notches(e));
         }
@@ -1519,6 +1783,7 @@ fn stage_down(ui: &mut Ui, e: &PointerEvent) {
         return;
     }
     // Fora: outra área (a de antes volta se for só um clique). A barra sai.
+    let p = with(|s| inside(s, p));
     end_typing(ui);
     with(|s| {
         s.prev_sel = s.sel;
@@ -1551,8 +1816,9 @@ fn stage_move(ui: &mut Ui, e: &PointerEvent) {
     let p = e.position;
     // Movendo a área ou puxando uma alça: a barra vai junto.
     if let Some((g, from, r0)) = with(|s| s.adjust) {
-        let (w, h) = with(|s| s.size);
-        set_selection(ui, Some(adjusted(r0, g, p.x - from.x, p.y - from.y, w, h)));
+        let b = with(|s| limits(s));
+        let r = adjusted(r0.offset(-b.x, -b.y), g, p.x - from.x, p.y - from.y, b.width, b.height);
+        set_selection(ui, Some(r.offset(b.x, b.y)));
         refresh_bar(ui);
         return;
     }
@@ -1590,7 +1856,7 @@ fn stage_move(ui: &mut Ui, e: &PointerEvent) {
         return;
     }
     if let Some(a) = with(|s| s.anchor) {
-        set_selection(ui, Some(RectF::from_points(a, p)));
+        set_selection(ui, Some(RectF::from_points(a, with(|s| inside(s, p)))));
         return;
     }
     // A prévia do Ponteiro segue o mouse dentro da área (fora dela e nas alças, some).
@@ -1601,7 +1867,10 @@ fn stage_move(ui: &mut Ui, e: &PointerEvent) {
 
 fn stage_up(ui: &mut Ui, e: &PointerEvent) {
     if e.button == PointerButton::Secondary {
-        cancel(ui);
+        // Na janela do NoOBS, o botão direito não joga a edição fora.
+        if WHICH.get() == SHOT {
+            cancel(ui);
+        }
         return;
     }
     let p = e.position;
@@ -1636,10 +1905,11 @@ fn stage_up(ui: &mut Ui, e: &PointerEvent) {
         return;
     }
     let Some(a) = with(|s| s.anchor.take()) else { return };
-    let r = RectF::from_points(a, p);
+    let r = RectF::from_points(a, with(|s| inside(s, p)));
     if r.width >= MIN_SIZE && r.height >= MIN_SIZE {
         // A área do print fica, com a barra; as marcas vêm depois.
-        let r = RectF::new(r.x.round(), r.y.round(), r.width.round(), r.height.round());
+        // Num print salvo, quem arredonda são os pixels dele (`Edit::pixels`).
+        let r = if with(|s| s.edit.is_some()) { r } else { RectF::new(r.x.round(), r.y.round(), r.width.round(), r.height.round()) };
         with(|s| {
             s.editing = true;
             s.prev_sel = None;
@@ -1729,6 +1999,7 @@ fn key_down(ui: &mut Ui, k: &KeyEvent) {
         _ if ctrl && style_bit.is_some() && (typing || tool == Some(Tool::Text)) => toggle_text_style(ui, style_bit.unwrap_or(0)),
         // O resto do teclado é do texto (as setas, Home, End, Ctrl+A/C/X/V/Z...).
         _ if typing => return,
+        Key::Escape if WHICH.get() == EDIT => cancel(ui),
         Key::Escape => with(|s| s.esc_down = true),
         Key::Enter if editing => finish(ui, if shift { ShotAction::SaveOpen } else { ShotAction::Save }),
         Key::Char('c') if ctrl && editing => finish(ui, ShotAction::Copy),
@@ -1741,60 +2012,65 @@ fn key_down(ui: &mut Ui, k: &KeyEvent) {
 /// Liga os eventos do form recém-criado.
 fn wire(ui: &mut Ui, f: &crate::generated::FrmPrintComponents) {
     let (stage, bar, form) = (f.pnlShotStage.id, f.pnlShotBar.id, f.form.id);
-    ui.on_paint(stage, |canvas, ctx, _| paint_stage(canvas, ctx));
-    ui.on_paint(bar, |canvas, ctx, _| paint_bar(canvas, ctx));
-    ui.on(stage, "on_pointer_down", |ui, _, args| {
+    let which = WHICH.get();
+    ui.on_paint(stage, move |canvas, ctx, _| at(which, || paint_stage(canvas, ctx)));
+    ui.on_paint(bar, move |canvas, ctx, _| at(which, || paint_bar(canvas, ctx)));
+    on(ui, stage, "on_pointer_down", |ui, _, args| {
         if let EventArgs::Pointer(e) = args {
             stage_down(ui, e);
         }
     });
-    ui.on(stage, "on_pointer_move", |ui, _, args| {
+    on(ui, stage, "on_pointer_move", |ui, _, args| {
         if let EventArgs::Pointer(e) = args {
             stage_move(ui, e);
         }
     });
-    ui.on(stage, "on_pointer_up", |ui, _, args| {
+    on(ui, stage, "on_pointer_up", |ui, _, args| {
         if let EventArgs::Pointer(e) = args {
             stage_up(ui, e);
         }
     });
     for id in [stage, bar] {
-        ui.on(id, "on_wheel", |ui, _, args| {
+        on(ui, id, "on_wheel", |ui, _, args| {
             if let EventArgs::Wheel(e) = args {
                 wheel(ui, e);
             }
         });
     }
     // O mouse saiu do palco (para a barra, um texto ou fora da tela): a prévia do Ponteiro some.
-    ui.on(stage, "on_pointer_leave", |ui, _, _| move_preview(ui, None));
-    ui.on(bar, "on_pointer_down", |ui, _, args| {
+    on(ui, stage, "on_pointer_leave", |ui, _, _| move_preview(ui, None));
+    on(ui, bar, "on_pointer_down", |ui, _, args| {
         if let EventArgs::Pointer(e) = args {
             bar_down(ui, e);
         }
     });
-    ui.on(bar, "on_pointer_move", |ui, _, args| {
+    on(ui, bar, "on_pointer_move", |ui, _, args| {
         if let EventArgs::Pointer(e) = args {
             bar_move(ui, e);
         }
     });
-    ui.on(bar, "on_pointer_up", |ui, _, args| {
+    on(ui, bar, "on_pointer_up", |ui, _, args| {
         if let EventArgs::Pointer(e) = args {
             bar_up(ui, e);
         }
     });
-    ui.on(bar, "on_pointer_leave", |ui, _, _| {
+    on(ui, bar, "on_pointer_leave", |ui, _, _| {
         if !with(|s| s.hue_drag) {
             set_hover(ui, None);
         }
     });
-    ui.on(form, "on_key_down", |ui, _, args| {
+    // Na janela do NoOBS, o teclado vem por ela ([`edit_key`]) e pelos textos ([`wire_memo`]).
+    if which == EDIT {
+        return;
+    }
+    on(ui, form, "on_key_down", |ui, _, args| {
         if let EventArgs::Key(k) = args {
             key_down(ui, k);
         }
     });
     // O Esc cancela ao subir: a descida e a subida ficam as duas com o editor (um Esc já
     // apertado quando o print abriu só sobe aqui, e não cancela).
-    ui.on(form, "on_key_up", |ui, _, args| {
+    on(ui, form, "on_key_up", |ui, _, args| {
         if let EventArgs::Key(k) = args {
             if k.key == Key::Escape && with(|s| std::mem::take(&mut s.esc_down)) {
                 ui.suppress_key();

@@ -37,6 +37,12 @@ impl Taskbar {
     pub fn set_badge(self, ui: &mut Ui, value: impl Into<String>) {
         handles::write(ui, self.id, "badge", Into::<String>::into(value))
     }
+    pub fn badge_description(self, ui: &Ui) -> String {
+        handles::text(ui, handles::read(ui, self.id, "badge_description"))
+    }
+    pub fn set_badge_description(self, ui: &mut Ui, value: impl Into<String>) {
+        handles::write(ui, self.id, "badge_description", Into::<String>::into(value))
+    }
     pub fn badge_color(self, ui: &Ui) -> aylis::prelude::Color {
         handles::read(ui, self.id, "badge_color").and_then(|v| v.to_color().ok()).unwrap_or_default()
     }

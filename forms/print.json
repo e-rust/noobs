@@ -31,6 +31,13 @@
         "hit_test": false
       },
       {
+        "class": "Image",
+        "name": "imgShotEdit",
+        "fit": "stretch",
+        "visible": false,
+        "hit_test": false
+      },
+      {
         "class": "Panel",
         "name": "pnlShotStage",
         "fill": "transparent",

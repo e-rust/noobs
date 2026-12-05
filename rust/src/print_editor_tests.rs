@@ -50,6 +50,34 @@ impl Ed {
         Ed { h, form }
     }
 
+    /// A edição de um print salvo dentro de uma janela de 1200×900 (`form`), que manda o
+    /// teclado para ela como a do NoOBS. O teste segue no estado da edição.
+    fn edit(rgba: Vec<u8>, w: i32, h: i32) -> Ed {
+        take_done();
+        WHICH.set(EDIT);
+        with(|s| *s = State::default());
+        let mut app = aylis::Application::bundled(crate::PROJECT).unwrap();
+        crate::generated::register(&mut app.ui);
+        let mut hl = app.headless();
+        let form = hl.ui.create("Form", None).unwrap();
+        hl.ui.control_mut(form).unwrap().set_size(W as f32, H as f32);
+        hl.ui.on(form, "on_key_down", |ui, _, args| {
+            if let EventArgs::Key(k) = args {
+                edit_key(ui, k);
+            }
+        });
+        hl.ui.show_owned(form, None).unwrap();
+        hl.set_form(form);
+        hl.settle();
+        with(|s| {
+            s.open = true;
+            s.on_shot = Some(on_done);
+        });
+        open_edit(&mut hl.ui, form, rgba, w, h).expect("a edição abre");
+        hl.settle();
+        Ed { h: hl, form }
+    }
+
     fn ev(x: f32, y: f32, button: PointerButton) -> PointerEvent {
         PointerEvent { position: PointF::new(x, y), button, click_count: 1, ..Default::default() }
     }
@@ -542,6 +570,103 @@ fn abre_com_a_ultima_area() {
 
     let _e = Ed::open_at(Some(AreaRect { x: -1920 + 1100, y: 150, w: 320, h: 240 }));
     assert!(with(|s| !s.editing && s.sel.is_none()), "fora do form: a seleção começa vazia");
+}
+
+/// Um print salvo, maior que o monitor: aparece reduzido, com a imagem toda escolhida; a área
+/// não sai dela e o resultado sai no tamanho real, pixel por pixel.
+#[test]
+fn edita_um_print_salvo() {
+    let _t = crate::testkit::begin();
+    let (w, h) = (1701, 1133);
+    let pixel = |x: i32, y: i32| ((x * 7 % 256) as u8, (y * 5 % 256) as u8, ((x / 64 + y / 64) % 2 * 255) as u8);
+    let open = || {
+        let rgba: Vec<u8> = (0..h).flat_map(|y| (0..w).flat_map(move |x| { let p = pixel(x, y); [p.0, p.1, p.2, 255] })).collect();
+        Ed::edit(rgba, w, h)
+    };
+    let check = |d: &ShotDone| {
+        assert_eq!(d.rgba.len(), (d.area.w * d.area.h * 4) as usize);
+        for (x, y) in [(0, 0), (d.area.w / 3, d.area.h / 2), (d.area.w - 1, d.area.h - 1)] {
+            let (got, want) = (px(d, x, y), pixel(d.area.x + x, d.area.y + y));
+            let near = |a: u8, b: u8| a.abs_diff(b) <= 6;
+            assert!(near(got.0, want.0) && near(got.1, want.1) && near(got.2, want.2), "({x}, {y}): {got:?}, era {want:?}");
+        }
+    };
+
+    // Salvar direto: a imagem inteira.
+    let mut e = open();
+    assert!(with(|s| s.bar.is_some() && s.editing), "já com a barra");
+    e.key(Key::Enter);
+    let d = take_done().pop().flatten().expect("salvo");
+    assert_eq!((d.action, d.area), (ShotAction::Save, AreaRect { x: 0, y: 0, w, h }));
+    check(&d);
+
+    // Puxar a alça do canto para fora não sai da imagem; para dentro, recorta.
+    let mut e = open();
+    let r = with(|s| s.edit).unwrap().rect;
+    e.drag((r.x, r.y), (r.x - 300.0, r.y - 300.0));
+    assert_eq!(with(|s| s.sel.map(|s| (s.x, s.y))), Some((r.x, r.y)));
+    e.drag((r.x, r.y), (r.x + 200.0, r.y + 100.0));
+    e.h.press_with(KeyEvent { key: Key::Enter, modifiers: Modifiers { shift: true, ..Default::default() }, ..Default::default() });
+    let d = take_done().pop().flatten().expect("salvo");
+    assert_eq!(d.action, ShotAction::SaveOpen);
+    assert_eq!((d.area.x + d.area.w, d.area.y + d.area.h), (w, h), "o canto oposto fica");
+    assert!(d.area.x > 200 && d.area.y > 100, "em pixels da imagem: {:?}", d.area);
+    check(&d);
+
+    // Um print que cabe fica no tamanho real, no meio.
+    assert_eq!(Edit::fit(100, 50, RectF::new(1000.0, 0.0, 500.0, 400.0), 1.0), Edit { w: 100, h: 50, rect: RectF::new(1200.0, 175.0, 100.0, 50.0), scale: 1.0 });
+}
+
+/// A edição fica dentro da janela: ao mudar o tamanho dela, a imagem, a área, as marcas e os
+/// textos acompanham; digitando, o Enter só termina o texto; o botão direito não cancela, e o
+/// Esc fecha e tira o editor da janela.
+#[test]
+fn a_edicao_acompanha_a_janela() {
+    let _t = crate::testkit::begin();
+    let (w, h) = (2000, 1000);
+    let mut e = Ed::edit([GRAY, GRAY, GRAY, 255].repeat((w * h) as usize), w, h);
+    let child = with(|s| s.form).unwrap();
+    assert_eq!(e.h.ui.parent(child), Some(e.form), "dentro da janela");
+    assert!(!is_active(), "o print da tela continua livre");
+
+    // Uma seta e um texto, em pixels da imagem.
+    let image = |x: f32, y: f32| with(|s| s.edit).map(|e| ((x - e.rect.x) / e.scale, (y - e.rect.y) / e.scale)).unwrap();
+    e.button(ShotButton::Tool(Tool::Line));
+    e.drag((300.0, 300.0), (600.0, 400.0));
+    let line = |e: &Ed| match e.marks()[0] {
+        an::Mark::Line(a) => (image(a.x1, a.y1), image(a.x2, a.y2), a.width / with(|s| s.edit).unwrap().scale),
+        _ => panic!("uma linha"),
+    };
+    e.button(ShotButton::Tool(Tool::Text));
+    e.click(700.0, 300.0);
+    e.h.type_text("oi");
+    e.key(Key::Enter);
+    assert!(with(|s| s.open && s.typing.is_none()), "o Enter terminou o texto, não a edição");
+    assert_eq!(e.texts().len(), 1);
+    let text = |e: &Ed| {
+        let (t, at) = (e.texts()[0], with(|s| s.texts_at));
+        let c = e.h.ui.control(t.memo).unwrap();
+        (image(c.left() + at.0, c.top() + at.1), t.size / with(|s| s.edit).unwrap().scale)
+    };
+    let (l0, t0) = (line(&e), text(&e));
+
+    e.h.ui.control_mut(e.form).unwrap().set_size(700.0, 600.0);
+    e.h.settle();
+    let edit = with(|s| s.edit).unwrap();
+    assert!(edit.rect.right() <= 700.0 && edit.rect.bottom() <= 600.0, "cabe na janela menor: {edit:?}");
+    assert_eq!(edit.pixels(with(|s| s.sel).unwrap()), AreaRect { x: 0, y: 0, w, h });
+    let near = |a: f32, b: f32| assert!((a - b).abs() < 1.0, "{a} e {b}");
+    let (l1, t1) = (line(&e), text(&e));
+    for (a, b) in [(l0.0 .0, l1.0 .0), (l0.0 .1, l1.0 .1), (l0.1 .0, l1.1 .0), (l0.1 .1, l1.1 .1), (l0.2, l1.2), (t0.0 .0, t1.0 .0), (t0.0 .1, t1.0 .1), (t0.1, t1.1)] {
+        near(a, b);
+    }
+
+    e.h.ui.pointer_up(e.form, Ed::ev(300.0, 300.0, PointerButton::Secondary));
+    e.h.settle();
+    assert!(is_editing() && take_done().is_empty(), "o botão direito não cancela");
+    e.key(Key::Escape);
+    assert!(!is_editing() && !e.h.ui.contains(child), "fechou e saiu da janela");
+    assert!(matches!(take_done()[..], [None]), "cancelado");
 }
 
 /// O Ponteiro: a prévia segue o mouse na área (e o cursor some), a roda muda o tamanho, o

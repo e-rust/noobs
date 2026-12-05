@@ -130,6 +130,7 @@
     "frmMain.replay_save_click": 1,
     "frmMain.replay_switch": 2,
     "frmMain.settings_click": 2,
+    "frmMain.system_theme_changed": 1,
     "frmMain.update_close": 1,
     "frmMain.update_open": 1,
     "frmPicker.picker_audio": 2,
@@ -285,6 +286,7 @@
         "frmExport/trkExFps.on_change": "export_fps",
         "frmExport/trkExQuality.on_change": "export_quality",
         "frmExport/trkExVolume.on_change": "export_volume",
+        "frmMain/appEvents.on_appearance_change": "system_theme_changed",
         "frmMain/brdLib.on_change": "library_crumb",
         "frmMain/btnCapture.on_click": "capture_click",
         "frmMain/btnLibDelete.on_click": "library_delete",
@@ -316,6 +318,7 @@
         "frmMain/miFolderRename.on_click": "library_menu",
         "frmMain/miRecCut.on_click": "library_menu",
         "frmMain/miRecDelete.on_click": "library_menu",
+        "frmMain/miRecEdit.on_click": "library_menu",
         "frmMain/miRecExport.on_click": "library_menu",
         "frmMain/miRecReveal.on_click": "library_menu",
         "frmMain/miRecTranscribe.on_click": "library_menu",
@@ -884,6 +887,10 @@
           "hash": "v2:4389b197a28acad9",
           "seen": 2
         },
+        "frmMain.system_theme_changed": {
+          "hash": "v2:f052589d16f2092b",
+          "seen": 1
+        },
         "frmMain.update_close": {
           "hash": "v2:a96583fd6597c0dc",
           "seen": 1
@@ -1001,6 +1008,7 @@
   },
   "components": [
     "aniPlayerLoading",
+    "appEvents",
     "barlblCodecSwWarn",
     "barlblQualitySvtFloor",
     "brdLib",
@@ -1077,6 +1085,7 @@
     "btnView100",
     "btnViewClose",
     "btnViewCopy",
+    "btnViewEdit",
     "btnViewFit",
     "btnViewIn",
     "btnViewNext",
@@ -1244,6 +1253,7 @@
     "imgExTl",
     "imgGpu",
     "imgShot",
+    "imgShotEdit",
     "imgThumb",
     "imgView",
     "imgVtA",
@@ -1680,6 +1690,7 @@
     "miFolderSep",
     "miRecCut",
     "miRecDelete",
+    "miRecEdit",
     "miRecExport",
     "miRecReveal",
     "miRecSep",
@@ -1818,6 +1829,7 @@
     "trkRecOpacity",
     "trkRepOpacity",
     "trkVolume",
+    "tstMain",
     "wavPlayer",
     "wsShot"
   ]

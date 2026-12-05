@@ -5,14 +5,17 @@
 //! * com a imagem maior que a tela, arrastar anda por ela;
 //! * o duplo clique alterna entre "ajustada à tela" e o tamanho real (100 %, um pixel
 //!   da imagem num pixel da tela), no ponto clicado;
-//! * ← e → (ou ‹ ›) passam pelos prints da lista, na ordem dela; Esc fecha;
-//! * Ctrl+C (ou "Copiar") põe a imagem na área de transferência.
+//! * ← e → (ou ‹ ›) passam pelos prints da lista, na ordem dela;
+//! * Esc, ou um clique fora da imagem, fecha;
+//! * Ctrl+C (ou "Copiar") põe a imagem na área de transferência;
+//! * E (ou "Editar") abre o print no editor ([`crate::print_edit`]).
 //!
 //! O zoom mostrado é o do tamanho real: 100 % é pixel a pixel, e "Ajustar" nunca amplia
 //! um print menor que a tela.
 
 use std::cell::RefCell;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use aylis::prelude::*;
 
@@ -23,6 +26,8 @@ use crate::{bridge, lang, log};
 const ZOOM_MAX: f64 = 8.0;
 /// Um dente da roda (ou o + e o −).
 const STEP: f64 = 1.25;
+/// O tempo de um clique duplo (o padrão do Windows).
+const DOUBLE_CLICK: Duration = Duration::from_millis(500);
 
 #[derive(Default)]
 struct State {
@@ -38,6 +43,10 @@ struct State {
     pos: (f64, f64),
     /// Arrastando: a posição da imagem e a do ponteiro no começo.
     drag: Option<((f64, f64), PointF)>,
+    /// Apertou fora da imagem, e onde (na janela): soltando ali, fecha.
+    outside: Option<PointF>,
+    /// Quando abriu (passar de um print a outro não conta).
+    opened: Option<Instant>,
     /// Onde o ponteiro está no palco (o duplo clique amplia ali).
     pointer: Option<(f64, f64)>,
 }
@@ -195,6 +204,9 @@ fn show(ui: &mut Ui, id: &str) {
     frm.lblViewTitle.set_text(ui, title);
     frm.lblViewInfo.set_text(ui, info);
     with(|st| {
+        if st.id.is_empty() {
+            st.opened = Some(Instant::now());
+        }
         st.id = id.to_owned();
         st.size = size;
         st.k = 1.0;
@@ -256,6 +268,26 @@ pub fn copy() {
     }
 }
 
+/// O teclado volta ao visualizador, se ele está aberto (a edição por cima dele fechou).
+pub fn focus(ui: &mut Ui) {
+    if let Some(frm) = FrmViewer::components(ui).filter(|_| is_open()) {
+        ui.set_focus(frm.lyViewStage.id);
+    }
+}
+
+/// O print aberto no editor (E, "Editar"): as mesmas ferramentas de quando ele é tirado.
+pub fn edit() {
+    crate::print_edit::open(&with(|st| st.id.clone()));
+}
+
+/// O print `path` foi editado e salvo em `new` (o mesmo, ou a cópia): com ele aberto aqui,
+/// mostra o resultado.
+pub fn edited(ui: &mut Ui, path: &str, new: &str) {
+    if with(|st| st.id == path) {
+        show(ui, new);
+    }
+}
+
 /// O teclado com o visualizador aberto. `true`: a tecla era dele.
 pub fn key(ui: &mut Ui, k: &KeyEvent) -> bool {
     if !is_open() {
@@ -267,6 +299,7 @@ pub fn key(ui: &mut Ui, k: &KeyEvent) -> bool {
         Key::Escape => close(ui),
         Key::Left => step(ui, -1),
         Key::Right => step(ui, 1),
+        Key::Char('e') | Key::Char('E') if plain => edit(),
         Key::Char('0') if plain => fit(ui),
         Key::Char('1') if plain => zoom_to(ui, real_k(), None),
         Key::Char('+') | Key::Char('=') => zoom_by(ui, STEP, None),
@@ -276,6 +309,36 @@ pub fn key(ui: &mut Ui, k: &KeyEvent) -> bool {
     true
 }
 
+/// O ponto do palco está na imagem?
+fn on_image(st: &State, x: f64, y: f64) -> bool {
+    let (w, h) = (st.size.0 * st.k, st.size.1 * st.k);
+    (st.pos.0..=st.pos.0 + w).contains(&x) && (st.pos.1..=st.pos.1 + h).contains(&y)
+}
+
+/// O ponto `p` do controle `id` na janela (o palco a cobre inteira).
+fn in_window(ui: &Ui, id: ComponentId, p: PointF) -> PointF {
+    ui.absolute_rect(id).map_or(p, |r| PointF::new(p.x + r.x, p.y + r.y))
+}
+
+/// Apertou no palco ou na faixa do nome: fora da imagem, soltar ali fecha. Logo depois de
+/// abrir, não: é o segundo clique de um duplo no card da galeria (o Aylis conta os cliques por
+/// componente, e aqui ele chega como simples).
+fn press(ui: &Ui, id: ComponentId, e: &PointerEvent) {
+    let p = in_window(ui, id, e.position);
+    with(|st| {
+        let settled = st.opened.is_none_or(|t| t.elapsed() > DOUBLE_CLICK);
+        st.outside = (e.button == PointerButton::Primary && settled && !on_image(st, f64::from(p.x), f64::from(p.y))).then_some(p);
+    });
+}
+
+fn release(ui: &mut Ui, id: ComponentId, e: &PointerEvent) {
+    let p = in_window(ui, id, e.position);
+    let from = with(|st| st.outside.take());
+    if from.is_some_and(|f| (f.x - p.x).abs() < 4.0 && (f.y - p.y).abs() < 4.0) {
+        close(ui);
+    }
+}
+
 /// Liga os eventos (uma vez, na subida).
 pub fn setup(ui: &mut Ui) {
     let Some(frm) = FrmViewer::components(ui) else { return };
@@ -283,6 +346,7 @@ pub fn setup(ui: &mut Ui) {
     ui.on(frm.btnViewPrev.id, "on_click", |ui, _, _| step(ui, -1));
     ui.on(frm.btnViewNext.id, "on_click", |ui, _, _| step(ui, 1));
     ui.on(frm.btnViewCopy.id, "on_click", |_, _, _| copy());
+    ui.on(frm.btnViewEdit.id, "on_click", |_, _, _| edit());
     ui.on(frm.btnViewFit.id, "on_click", |ui, _, _| fit(ui));
     ui.on(frm.btnViewZoom.id, "on_click", |ui, _, _| zoom_to(ui, real_k(), None));
     ui.on(frm.btnViewIn.id, "on_click", |ui, _, _| zoom_by(ui, STEP, None));
@@ -309,6 +373,7 @@ pub fn setup(ui: &mut Ui) {
             if e.button == PointerButton::Primary {
                 with(|st| st.drag = Some((st.pos, e.position)));
             }
+            press(ui, stage_id, e);
             ui.set_focus(stage_id);
         }
     });
@@ -324,7 +389,25 @@ pub fn setup(ui: &mut Ui) {
             place(ui);
         }
     });
-    ui.on(stage_id, "on_pointer_up", |_, _, _| with(|st| st.drag = None));
+    ui.on(stage_id, "on_pointer_up", move |ui, _, args| {
+        with(|st| st.drag = None);
+        if let EventArgs::Pointer(e) = args {
+            release(ui, stage_id, e);
+        }
+    });
+    // A faixa do nome cobre o alto do palco: o preto dela também é fora da imagem.
+    for id in [frm.pnlViewHead.id, frm.lblViewTitle.id] {
+        ui.on(id, "on_pointer_down", move |ui, _, args| {
+            if let EventArgs::Pointer(e) = args {
+                press(ui, id, e);
+            }
+        });
+        ui.on(id, "on_pointer_up", move |ui, _, args| {
+            if let EventArgs::Pointer(e) = args {
+                release(ui, id, e);
+            }
+        });
+    }
     ui.on(stage_id, "on_dbl_click", |ui, _, _| toggle_real(ui));
 }
 
@@ -347,6 +430,7 @@ mod tests {
         let mut st = State { size: (100.0, 50.0), k: 1.0, pos: (-30.0, 40.0), ..Default::default() };
         clamp(&mut st, (400.0, 300.0));
         assert_eq!(st.pos, (150.0, 125.0));
+        assert!(on_image(&st, 200.0, 150.0) && !on_image(&st, 100.0, 150.0) && !on_image(&st, 200.0, 200.0));
         st.k = 10.0;
         st.pos = (50.0, -900.0);
         clamp(&mut st, (400.0, 300.0));

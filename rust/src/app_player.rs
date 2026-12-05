@@ -1781,7 +1781,10 @@ pub fn setup(ui: &mut Ui) {
             }
             return;
         }
-        // O visualizador de prints fica por cima de tudo (até do player).
+        // A edição de um print fica por cima de tudo; depois, o visualizador (até do player).
+        if crate::print_editor::edit_key(ui, k) {
+            return;
+        }
         if crate::app_viewer::key(ui, k) || crate::app_viewer::is_open() {
             return;
         }

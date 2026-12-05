@@ -1184,6 +1184,8 @@ fn open_context(ui: &mut Ui, card: ComponentId, kind: &str, id: &str, local: Poi
             let count = ids.len().to_string();
             // Print: sem exportar nem transcrever (não é vídeo).
             let prints = ids.iter().any(|i| is_print(i));
+            // Editar (recortar e desenhar): só um print.
+            frm.miRecEdit.set_visible(ui, prints && !bulk);
             frm.miRecExport.set_enabled(ui, !bulk && !busy && !prints);
             frm.miRecTranscribe.set_enabled(ui, !prints);
             frm.miRecCut.set_text(ui, if bulk { lang::tr_with("Recortar {{count}} selecionadas", &[("count", &count)]) } else { lang::tr("Recortar") });
@@ -1214,6 +1216,7 @@ fn open_context(ui: &mut Ui, card: ComponentId, kind: &str, id: &str, local: Poi
 pub fn menu_click(ui: &mut Ui, item: ComponentId) {
     let Some(frm) = FrmMain::components(ui) else { return };
     let actions = [
+        (frm.miRecEdit, "edit"),
         (frm.miRecExport, "export"),
         (frm.miRecCut, "cut"),
         (frm.miRecTranscribe, "transcribe"),
@@ -1236,6 +1239,7 @@ pub fn menu_click(ui: &mut Ui, item: ComponentId) {
 fn ctx_run(ui: &mut Ui, action: &str) {
     let (_, id) = with(|st| st.ctx.clone());
     match action {
+        "edit" if bridge::check_print(&id) => crate::print_edit::open(&id),
         "export" => crate::app_export::open_for(ui, &id),
         "cut" => cut(ui, target_ids(&id)),
         "transcribe" => bridge::handle_transcribe_recording(&id),
@@ -1597,6 +1601,10 @@ mod tests {
         assert!(!main.miRecExport.enabled(ui), "exportar é de uma só");
         assert_eq!(main.miRecCut.text(ui), lang::tr_with("Recortar {{count}} selecionadas", &[("count", "2")]));
         assert!(main.miRecDelete.danger(ui));
+        assert!(!main.miRecEdit.visible(ui), "editar é de um print");
+        with(|st| st.selection.clear());
+        open_context(ui, card, "recording", r"C:\rec\a.png", PointF::ZERO);
+        assert!(main.miRecEdit.visible(ui));
         open_context(ui, main.lyLibContent.id, "empty", "", PointF::ZERO);
         assert!(!main.miEmptyPaste.enabled(ui), "nada para colar");
         assert!(main.miEmptyUp.visible(ui), "fora da raiz, tem o Voltar");
