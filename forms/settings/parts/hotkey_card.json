@@ -5,7 +5,7 @@
     "name": "fraHotkeyCard",
     "caption": "Configurações: cartão de atalho (modo, teclas e as opções do modo)",
     "width": 760,
-    "height": 121,
+    "height": 397,
     "align": "top",
     "auto_size": true,
     "fill": "transparent",
@@ -13,7 +13,7 @@
       {
         "class": "Panel",
         "name": "pnlCard",
-        "height": 121,
+        "height": 397,
         "align": "top",
         "padding": [12, 10],
         "auto_size": true,
@@ -309,6 +309,7 @@
           {
             "class": "Layout",
             "name": "lyShotInfo",
+            "height": 30,
             "align": "top",
             "margins": [0, 10, 0, 0],
             "visible": false,
@@ -317,9 +318,10 @@
               {
                 "class": "Label",
                 "name": "lblShotInfo",
-                "text": "O print vai como PNG para a pasta de gravações e também para a área de transferência.",
+                "text": "O print vai como PNG para a pasta de gravações e também para a área de transferência. Ao selecionar a área, segure Ctrl e clique para escolher uma janela inteira ou parte dela.",
                 "v_align": "leading",
                 "wrap": true,
+                "height": 30,
                 "align": "top",
                 "auto_size": true,
                 "style": "s_hint"

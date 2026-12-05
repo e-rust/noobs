@@ -152,6 +152,60 @@ fn px(d: &ShotDone, x: i32, y: i32) -> (u8, u8, u8) {
     (d.rgba[i], d.rgba[i + 1], d.rgba[i + 2])
 }
 
+/// Com o Ctrl, a área se encaixa na janela (ou na parte dela) sob o mouse: o clique escolhe,
+/// soltar o Ctrl desfaz, a roda vai da parte para a janela e arrastar faz uma área livre.
+#[test]
+fn ctrl_encaixa_na_janela() {
+    let _t = crate::testkit::begin();
+    let mut e = Ed::open();
+    let r = |x: i32, y: i32, w: i32, h: i32| AreaRect { x: x - 1920, y, w, h };
+    with(|s| {
+        s.windows = vec![
+            SnapWindow { rect: r(100, 100, 400, 300), parts: vec![r(100, 140, 400, 260)] },
+            SnapWindow { rect: r(-50, 0, 900, 700), parts: Vec::new() },
+        ]
+    });
+    let ctrl_ev = |x: f32, y: f32| PointerEvent { modifiers: Modifiers { ctrl: true, ..Default::default() }, ..Ed::ev(x, y, PointerButton::Primary) };
+    let (window, part) = (RectF::new(100.0, 100.0, 400.0, 300.0), RectF::new(100.0, 140.0, 400.0, 260.0));
+    let state = || with(|s| (s.sel, s.editing));
+
+    e.mv(200.0, 200.0);
+    assert_eq!(state(), (None, false), "sem o Ctrl, nada");
+    e.h.ui.pointer_move(e.form, ctrl_ev(200.0, 200.0));
+    assert_eq!(state(), (Some(part), false));
+    e.wheel(1);
+    assert_eq!(state(), (Some(window), false), "a roda sobe para a janela");
+    e.wheel(-1);
+    e.h.ui.pointer_move(e.form, ctrl_ev(200.0, 110.0));
+    assert_eq!(state(), (Some(window), false), "na barra de título, a janela");
+    e.h.ui.pointer_move(e.form, ctrl_ev(20.0, 600.0));
+    assert_eq!(state(), (Some(RectF::new(0.0, 0.0, 850.0, 700.0)), false), "sem sair da tela");
+    e.mv(20.0, 600.0);
+    assert_eq!(state(), (None, false), "soltou o Ctrl");
+
+    // O clique escolhe, mesmo com a mão tremendo.
+    e.h.ui.pointer_move(e.form, ctrl_ev(200.0, 200.0));
+    e.h.ui.pointer_down(e.form, ctrl_ev(200.0, 200.0));
+    e.h.ui.pointer_move(e.form, ctrl_ev(202.0, 201.0));
+    e.h.ui.pointer_up(e.form, ctrl_ev(202.0, 201.0));
+    assert_eq!(state(), (Some(part), true));
+
+    // Outra janela, com o Ctrl apertado de novo fora da área; um atalho vale para a de antes.
+    e.mv(700.0, 600.0);
+    e.h.ui.pointer_move(e.form, ctrl_ev(700.0, 600.0));
+    assert_eq!(state(), (Some(RectF::new(0.0, 0.0, 850.0, 700.0)), false));
+    e.ctrl('z');
+    assert_eq!(state(), (Some(part), true));
+
+    // Arrastar com o Ctrl: uma área livre.
+    e.mv(700.0, 600.0);
+    e.h.ui.pointer_move(e.form, ctrl_ev(700.0, 600.0));
+    e.h.ui.pointer_down(e.form, ctrl_ev(700.0, 600.0));
+    e.h.ui.pointer_move(e.form, ctrl_ev(800.0, 650.0));
+    e.h.ui.pointer_up(e.form, ctrl_ev(800.0, 650.0));
+    assert_eq!(state(), (Some(RectF::new(700.0, 600.0, 100.0, 50.0)), true));
+}
+
 /// Soltar a seleção não termina: a área fica com a barra. Arrastar dentro dela faz uma seta
 /// (do ponto inicial ao final), com a espessura da roda; Salvar devolve a área em
 /// coordenadas de tela e a imagem dela: o print nítido (sem o escurecido) com a seta.

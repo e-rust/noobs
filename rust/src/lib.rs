@@ -125,6 +125,7 @@ modulos! {
     annotate,
     pointer,
     system_cursor,
+    snap_windows,
     print_edit,
     print_editor,
     window_watch,
