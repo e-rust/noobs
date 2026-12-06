@@ -152,10 +152,13 @@ fn px(d: &ShotDone, x: i32, y: i32) -> (u8, u8, u8) {
     (d.rgba[i], d.rgba[i + 1], d.rgba[i + 2])
 }
 
-/// Com o Ctrl, a área se encaixa na janela (ou na parte dela) sob o mouse: o clique escolhe,
-/// soltar o Ctrl desfaz, a roda vai da parte para a janela e arrastar faz uma área livre.
+/// Com o Shift, a área se encaixa na janela (ou na parte dela) sob o mouse: o clique escolhe,
+/// soltar o Shift desfaz, a roda vai da parte para a janela e arrastar faz uma área livre. Com
+/// uma área escolhida, o Shift não mexe nela; o Shift+clique fora dela troca pela janela. O
+/// Shift do evento sem a tecla descida neste print (o de um Shift+Enter do print anterior, que
+/// subiu em outra janela) não conta.
 #[test]
-fn ctrl_encaixa_na_janela() {
+fn shift_encaixa_na_janela() {
     let _t = crate::testkit::begin();
     let mut e = Ed::open();
     let r = |x: i32, y: i32, w: i32, h: i32| AreaRect { x: x - 1920, y, w, h };
@@ -165,45 +168,59 @@ fn ctrl_encaixa_na_janela() {
             SnapWindow { rect: r(-50, 0, 900, 700), parts: Vec::new() },
         ]
     });
-    let ctrl_ev = |x: f32, y: f32| PointerEvent { modifiers: Modifiers { ctrl: true, ..Default::default() }, ..Ed::ev(x, y, PointerButton::Primary) };
-    let (window, part) = (RectF::new(100.0, 100.0, 400.0, 300.0), RectF::new(100.0, 140.0, 400.0, 260.0));
+    let sh = |x: f32, y: f32| PointerEvent { modifiers: Modifiers { shift: true, ..Default::default() }, ..Ed::ev(x, y, PointerButton::Primary) };
+    let shift_key = |e: &mut Ed, down: bool| {
+        let k = KeyEvent { key: Key::Shift, modifiers: Modifiers { shift: down, ..Default::default() }, ..Default::default() };
+        if down {
+            e.h.ui.key_down(e.form, k);
+        } else {
+            e.h.ui.key_up(e.form, k);
+        }
+        e.h.settle();
+    };
+    let (window, part, back) = (RectF::new(100.0, 100.0, 400.0, 300.0), RectF::new(100.0, 140.0, 400.0, 260.0), RectF::new(0.0, 0.0, 850.0, 700.0));
     let state = || with(|s| (s.sel, s.editing));
 
     e.mv(200.0, 200.0);
-    assert_eq!(state(), (None, false), "sem o Ctrl, nada");
-    e.h.ui.pointer_move(e.form, ctrl_ev(200.0, 200.0));
-    assert_eq!(state(), (Some(part), false));
+    assert_eq!(state(), (None, false), "sem o Shift, nada");
+    e.h.ui.pointer_move(e.form, sh(200.0, 200.0));
+    assert_eq!(state(), (None, false), "o Shift preso de antes do print não conta");
+    shift_key(&mut e, true);
+    assert_eq!(state(), (Some(part), false), "a descida do Shift já encaixa");
     e.wheel(1);
     assert_eq!(state(), (Some(window), false), "a roda sobe para a janela");
     e.wheel(-1);
-    e.h.ui.pointer_move(e.form, ctrl_ev(200.0, 110.0));
+    e.h.ui.pointer_move(e.form, sh(200.0, 110.0));
     assert_eq!(state(), (Some(window), false), "na barra de título, a janela");
-    e.h.ui.pointer_move(e.form, ctrl_ev(20.0, 600.0));
-    assert_eq!(state(), (Some(RectF::new(0.0, 0.0, 850.0, 700.0)), false), "sem sair da tela");
-    e.mv(20.0, 600.0);
-    assert_eq!(state(), (None, false), "soltou o Ctrl");
+    e.h.ui.pointer_move(e.form, sh(20.0, 600.0));
+    assert_eq!(state(), (Some(back), false), "sem sair da tela");
+    shift_key(&mut e, false);
+    assert_eq!(state(), (None, false), "soltou o Shift");
 
     // O clique escolhe, mesmo com a mão tremendo.
-    e.h.ui.pointer_move(e.form, ctrl_ev(200.0, 200.0));
-    e.h.ui.pointer_down(e.form, ctrl_ev(200.0, 200.0));
-    e.h.ui.pointer_move(e.form, ctrl_ev(202.0, 201.0));
-    e.h.ui.pointer_up(e.form, ctrl_ev(202.0, 201.0));
+    shift_key(&mut e, true);
+    e.h.ui.pointer_move(e.form, sh(200.0, 200.0));
+    e.h.ui.pointer_down(e.form, sh(200.0, 200.0));
+    e.h.ui.pointer_move(e.form, sh(202.0, 201.0));
+    e.h.ui.pointer_up(e.form, sh(202.0, 201.0));
     assert_eq!(state(), (Some(part), true));
 
-    // Outra janela, com o Ctrl apertado de novo fora da área; um atalho vale para a de antes.
-    e.mv(700.0, 600.0);
-    e.h.ui.pointer_move(e.form, ctrl_ev(700.0, 600.0));
-    assert_eq!(state(), (Some(RectF::new(0.0, 0.0, 850.0, 700.0)), false));
-    e.ctrl('z');
+    // Escolhida a área, o Shift não mexe nela, nem passando por outra janela.
+    shift_key(&mut e, false);
+    shift_key(&mut e, true);
+    e.h.ui.pointer_move(e.form, sh(700.0, 600.0));
     assert_eq!(state(), (Some(part), true));
+    // O Shift+clique fora dela troca pela janela clicada.
+    e.h.ui.pointer_down(e.form, sh(700.0, 600.0));
+    e.h.ui.pointer_up(e.form, sh(700.0, 600.0));
+    assert_eq!(state(), (Some(back), true));
 
-    // Arrastar com o Ctrl: uma área livre.
-    e.mv(700.0, 600.0);
-    e.h.ui.pointer_move(e.form, ctrl_ev(700.0, 600.0));
-    e.h.ui.pointer_down(e.form, ctrl_ev(700.0, 600.0));
-    e.h.ui.pointer_move(e.form, ctrl_ev(800.0, 650.0));
-    e.h.ui.pointer_up(e.form, ctrl_ev(800.0, 650.0));
-    assert_eq!(state(), (Some(RectF::new(700.0, 600.0, 100.0, 50.0)), true));
+    // Shift+arrastar fora da área: uma área livre.
+    e.h.ui.pointer_move(e.form, sh(860.0, 720.0));
+    e.h.ui.pointer_down(e.form, sh(860.0, 720.0));
+    e.h.ui.pointer_move(e.form, sh(960.0, 770.0));
+    e.h.ui.pointer_up(e.form, sh(960.0, 770.0));
+    assert_eq!(state(), (Some(RectF::new(860.0, 720.0, 100.0, 50.0)), true));
 }
 
 /// Soltar a seleção não termina: a área fica com a barra. Arrastar dentro dela faz uma seta

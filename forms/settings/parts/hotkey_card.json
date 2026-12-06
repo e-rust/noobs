@@ -318,7 +318,7 @@
               {
                 "class": "Label",
                 "name": "lblShotInfo",
-                "text": "O print vai como PNG para a pasta de gravações e também para a área de transferência. Ao selecionar a área, segure Ctrl e clique para escolher uma janela inteira ou parte dela.",
+                "text": "O print vai como PNG para a pasta de gravações e também para a área de transferência. Ao selecionar a área, segure Shift e clique para escolher uma janela inteira ou parte dela.",
                 "v_align": "leading",
                 "wrap": true,
                 "height": 30,

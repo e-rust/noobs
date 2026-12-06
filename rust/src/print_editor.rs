@@ -19,9 +19,13 @@
 //! A imagem final é o pedaço do form na área escolhida (`Ui::render_rgba`), sem o escurecido,
 //! a borda, as alças, a barra e o cursor dos textos: o mesmo desenho da tela.
 //!
-//! Com o Ctrl apertado, a área se encaixa na janela sob o mouse, ou na parte dela (a página do
-//! navegador, uma lista...), e o clique a escolhe; a roda passa da parte para a janela inteira
-//! e volta. Arrastar continua escolhendo uma área livre.
+//! Sem área escolhida, com o Shift apertado, a área se encaixa na janela sob o mouse, ou na
+//! parte dela (a página do navegador, uma lista...), e o clique a escolhe; a roda passa da parte
+//! para a janela inteira e volta. Arrastar continua escolhendo uma área livre. Com uma área já
+//! escolhida, o Shift não mexe nela: o Shift+clique fora dela troca pela janela clicada.
+//! Só vale o Shift apertado com o print aberto: o atalho que fecha o print na descida da tecla
+//! (Ctrl+C, Shift+Enter) deixa o soltar dela para outra janela, e o modificador do evento do
+//! mouse ficaria apertado no print seguinte.
 //!
 //! Teclado (o form vê antes, `key_preview`): Esc cancela (com o seletor aberto, fecha ele;
 //! digitando, termina o texto); Enter salva (digitando, termina o texto; Shift+Enter, nova
@@ -324,12 +328,6 @@ enum Item {
     Text(TextMark),
 }
 
-/// O Ctrl apertado: a área é a da janela sob o mouse, até o clique.
-struct Snap {
-    /// A área escolhida antes; volta se o Ctrl soltar sem um clique.
-    back: Option<RectF>,
-}
-
 #[derive(Default)]
 struct State {
     /// O editor aberto (do atalho até fechar; o form nasce na fila da interface).
@@ -356,11 +354,14 @@ struct State {
     editing: bool,
     /// As janelas que estavam na tela no instante do print, e o encaixe nelas.
     windows: Vec<SnapWindow>,
-    snap: Option<Snap>,
+    /// A área é a da janela sob o mouse (o Shift apertado), até o clique.
+    snap: bool,
     /// Quantos passos da menor parte em direção à janela inteira (a roda).
     snap_up: usize,
-    /// Este aperto do Ctrl já escolheu uma janela, ou é de um atalho: não encaixa até soltar.
+    /// Este aperto do Shift já escolheu uma janela: não encaixa até soltar.
     snap_off: bool,
+    /// O Shift desceu com o print aberto (e não subiu).
+    shift: bool,
     items: Vec<Item>,
     /// A seta, a linha ou o retângulo sendo arrastado (do ponto inicial ao atual).
     drawing: Option<an::Arrow>,
@@ -704,9 +705,10 @@ fn reset(s: &mut State) {
     s.sel = None;
     s.prev_sel = None;
     s.editing = false;
-    s.snap = None;
+    s.snap = false;
     s.snap_up = 0;
     s.snap_off = false;
+    s.shift = false;
     s.items.clear();
     s.drawing = None;
     s.stroke = None;
@@ -1624,7 +1626,7 @@ fn notches(delta: f32) -> i32 {
 /// manda o Shift+roda na vertical; um mouse com roda lateral, na horizontal); o resto,
 /// [`wheel_steps`].
 fn wheel(ui: &mut Ui, e: &WheelEvent) {
-    if with(|s| s.snap.is_some()) {
+    if with(|s| s.snap) {
         snap_wheel(ui, wheel_notches(e));
         return;
     }
@@ -1758,37 +1760,32 @@ fn snap_chain(s: &State, p: PointF) -> Vec<AreaRect> {
     snap_windows::chain_at(&s.windows, p.x.floor() as i32 + s.origin.0, p.y.floor() as i32 + s.origin.1)
 }
 
-/// A área do encaixe com o mouse em `p`. `None`: um arrasto ou um texto em andamento, ou o
-/// mouse na área já escolhida.
+/// A área do encaixe com o mouse em `p`. `None`: uma área já escolhida, ou um arrasto ou um
+/// texto em andamento.
 fn snap_rect(s: &State, p: PointF) -> Option<RectF> {
     let busy = s.anchor.is_some() || s.drawing.is_some() || s.stroke.is_some() || s.adjust.is_some() || s.typing.is_some() || s.picker;
-    let area = s.snap.as_ref().map_or(s.sel.filter(|_| s.editing), |n| n.back);
-    if busy || s.snap_off || area.is_some_and(|r| r.contains(p) || handle_at(r, p, s.k).is_some()) {
+    if busy || s.snap_off || s.editing {
         return None;
     }
+    snap_target(s, p)
+}
+
+/// A janela (ou a parte dela) sob `p`, no form.
+fn snap_target(s: &State, p: PointF) -> Option<RectF> {
     let chain = snap_chain(s, p);
     let a = chain.get(s.snap_up).or(chain.last())?;
     let at = |x: i32, y: i32| PointF::new(((x - s.origin.0) as f32).clamp(0.0, s.size.0), ((y - s.origin.1) as f32).clamp(0.0, s.size.1));
     Some(RectF::from_points(at(a.x, a.y), at(a.x + a.w, a.y + a.h)))
 }
 
-/// Com o Ctrl apertado, a área se encaixa na janela sob `p`; sem ele, volta a de antes.
-fn snap_to(ui: &mut Ui, p: PointF, ctrl: bool) {
+/// Com o Shift apertado (`held`), a área se encaixa na janela sob `p`; sem ele, some.
+fn snap_to(ui: &mut Ui, p: PointF, held: bool) {
     let target = with(|s| {
-        s.snap_off &= ctrl;
-        snap_rect(s, p).filter(|_| ctrl)
+        s.snap_off &= held;
+        snap_rect(s, p).filter(|_| held)
     });
     let Some(r) = target else { return unsnap(ui) };
-    let started = with(|s| {
-        let started = s.snap.is_none();
-        if started {
-            s.snap = Some(Snap { back: s.sel.filter(|_| s.editing) });
-            s.editing = false;
-        }
-        started
-    });
-    if started {
-        refresh_bar(ui);
+    if !with(|s| std::mem::replace(&mut s.snap, true)) {
         damage_stage(ui);
     }
     set_selection(ui, Some(r));
@@ -1796,14 +1793,18 @@ fn snap_to(ui: &mut Ui, p: PointF, ctrl: bool) {
 
 /// Acaba o encaixe sem escolher a janela (com o botão apertado, quem decide é o soltar dele).
 fn unsnap(ui: &mut Ui) {
-    let Some(snap) = with(|s| if s.anchor.is_none() { s.snap.take() } else { None }) else { return };
-    with(|s| s.editing = snap.back.is_some());
-    set_selection(ui, snap.back);
-    damage_stage(ui);
-    refresh_bar(ui);
+    if with(|s| s.anchor.is_none() && std::mem::take(&mut s.snap)) {
+        set_selection(ui, None);
+        damage_stage(ui);
+    }
 }
 
-/// A roda com o Ctrl: para cima, o que contém a parte, até a janela inteira; para baixo, volta.
+/// O Shift desta tela está apertado? (O do evento sozinho pode ser de antes do print.)
+fn shift_held(shift: bool) -> bool {
+    shift && with(|s| s.shift)
+}
+
+/// A roda com o Shift: para cima, o que contém a parte, até a janela inteira; para baixo, volta.
 fn snap_wheel(ui: &mut Ui, steps: i32) {
     let Some(p) = with(|s| s.form).and_then(|f| ui.pointer_position(f)) else { return };
     with(|s| {
@@ -1830,10 +1831,11 @@ fn stage_down(ui: &mut Ui, e: &PointerEvent) {
     }
     // Encaixada numa janela: soltar sem arrastar a escolhe; arrastar faz uma área livre.
     if with(|s| {
-        let Some(snap) = &s.snap else { return false };
-        s.prev_sel = snap.back;
-        s.anchor = Some(p);
-        true
+        if s.snap {
+            s.prev_sel = None;
+            s.anchor = Some(p);
+        }
+        s.snap
     }) {
         return;
     }
@@ -1845,6 +1847,23 @@ fn stage_down(ui: &mut Ui, e: &PointerEvent) {
         end_typing(ui);
         with(|s| s.adjust = Some((g, p, r)));
         return;
+    }
+    // Com uma área escolhida, o Shift+clique fora dela troca pela janela clicada (soltar sem
+    // arrastar a escolhe; arrastando, é uma área livre, e sem área a de antes volta).
+    if editing && sel.is_some_and(|r| !r.contains(p)) && shift_held(e.modifiers.shift) {
+        if let Some(r) = with(|s| snap_target(s, p)) {
+            end_typing(ui);
+            with(|s| {
+                s.prev_sel = s.sel;
+                s.editing = false;
+                s.snap = true;
+                s.anchor = Some(p);
+            });
+            set_selection(ui, Some(r));
+            damage_stage(ui);
+            refresh_bar(ui);
+            return;
+        }
     }
     if editing && sel.is_some_and(|r| r.contains(p)) {
         let (x, y) = (p.x, p.y);
@@ -1954,14 +1973,14 @@ fn stage_move(ui: &mut Ui, e: &PointerEvent) {
     }
     if let Some(a) = with(|s| s.anchor) {
         // A mão treme no clique: a janela encaixada só sai com um arrasto de verdade.
-        if with(|s| s.snap.is_some() && (p.x - a.x).abs().max((p.y - a.y).abs()) < sx(s.k, 6.0)) {
+        if with(|s| s.snap && (p.x - a.x).abs().max((p.y - a.y).abs()) < sx(s.k, 6.0)) {
             return;
         }
-        with(|s| s.snap = None);
+        with(|s| s.snap = false);
         set_selection(ui, Some(RectF::from_points(a, with(|s| inside(s, p)))));
         return;
     }
-    snap_to(ui, p, e.modifiers.ctrl);
+    snap_to(ui, p, shift_held(e.modifiers.shift));
     // A prévia do Ponteiro segue o mouse dentro da área (fora dela e nas alças, some).
     let inside = with(|s| s.tool == Some(Tool::Pointer) && s.sel.filter(|_| s.editing).is_some_and(|r| r.contains(p) && handle_at(r, p, s.k).is_none()));
     move_preview(ui, inside.then_some(p));
@@ -2009,7 +2028,9 @@ fn stage_up(ui: &mut Ui, e: &PointerEvent) {
     }
     let Some(a) = with(|s| s.anchor.take()) else { return };
     let snapped = with(|s| {
-        s.snap.take()?;
+        if !std::mem::take(&mut s.snap) {
+            return None;
+        }
         s.snap_off = true;
         s.sel
     });
@@ -2087,17 +2108,15 @@ fn bar_up(ui: &mut Ui, _e: &PointerEvent) {
 /// O teclado do form (antes do controle com o foco). Engole o que é do editor; o resto
 /// vai ao Memo em edição.
 fn key_down(ui: &mut Ui, k: &KeyEvent) {
-    if k.key == Key::Control {
-        // Com uma área escolhida, o Ctrl pode ser de um atalho (Ctrl+C): espera o mouse andar.
-        if let Some(p) = with(|s| s.form.filter(|_| !s.editing)).and_then(|f| ui.pointer_position(f)) {
+    if k.key == Key::Shift {
+        let form = with(|s| {
+            s.shift = true;
+            s.form
+        });
+        if let Some(p) = form.and_then(|f| ui.pointer_position(f)) {
             snap_to(ui, p, true);
         }
         return;
-    }
-    // Outra tecla com o Ctrl é um atalho, para a área que estava escolhida.
-    if with(|s| s.snap.is_some() && s.anchor.is_none()) {
-        unsnap(ui);
-        with(|s| s.snap_off = true);
     }
     let (ctrl, shift) = (k.modifiers.ctrl, k.modifiers.shift);
     let (editing, typing, picker, tool) = with(|s| (s.editing, s.typing.is_some(), s.picker, s.tool));
@@ -2195,8 +2214,11 @@ fn wire(ui: &mut Ui, f: &crate::generated::FrmPrintComponents) {
     // apertado quando o print abriu só sobe aqui, e não cancela).
     on(ui, form, "on_key_up", |ui, _, args| {
         if let EventArgs::Key(k) = args {
-            if k.key == Key::Control {
-                with(|s| s.snap_off = false);
+            if k.key == Key::Shift {
+                with(|s| {
+                    s.shift = false;
+                    s.snap_off = false;
+                });
                 unsnap(ui);
             }
             if k.key == Key::Escape && with(|s| std::mem::take(&mut s.esc_down)) {
