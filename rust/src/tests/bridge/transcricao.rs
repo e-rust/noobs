@@ -211,7 +211,17 @@ fn busca_no_texto_das_transcricoes() {
     let busca = |q: &str| {
         testkit::clear_sent();
         send(json!({ "type": "search_transcripts", "query": q }));
-        let r = testkit::wait_for("transcript_search", 5000).unwrap();
+        // A resposta vem de outra thread: uma busca atrasada (de outro teste, ou a vazia que a
+        // biblioteca manda ao limpar o campo) pode chegar antes. Vale só a desta consulta.
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let r = loop {
+            crate::mainthread::drain();
+            if let Some(v) = testkit::sent_of("transcript_search").into_iter().find(|v| v["query"] == q.trim()) {
+                break v;
+            }
+            assert!(std::time::Instant::now() < end, "sem resposta para {q:?}");
+            std::thread::sleep(std::time::Duration::from_millis(15));
+        };
         let mut ids: Vec<String> = r["ids"].as_array().unwrap().iter().map(|v| v.as_str().unwrap().to_owned()).collect();
         ids.sort();
         ids
