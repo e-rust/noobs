@@ -364,6 +364,8 @@ struct State {
     snap_up: usize,
     /// Este aperto do Shift já escolheu uma janela: não encaixa até soltar.
     snap_off: bool,
+    /// O Shift+arrastar já juntou alguma vez neste arrasto (só para o log).
+    gathering: bool,
     /// O Shift desceu com o print aberto (e não subiu).
     shift: bool,
     items: Vec<Item>,
@@ -489,6 +491,7 @@ pub fn start(on_shot: OnShot, rgba: Vec<u8>, w: i32, h: i32, preset: Option<Area
     #[allow(unreachable_code)]
     {
         let screen = crate::screenshot::virtual_screen();
+        log!("Print: tela virtual {}x{} em ({}, {}), escala {:.2}.", screen.w, screen.h, screen.x, screen.y, system_scale());
         if (w, h) != (screen.w, screen.h) || rgba.len() != w as usize * h as usize * 4 {
             log!("Print: a imagem {w}x{h} nao bate com a tela {}x{}.", screen.w, screen.h);
             return false;
@@ -712,6 +715,7 @@ fn reset(s: &mut State) {
     s.snap = false;
     s.snap_up = 0;
     s.snap_off = false;
+    s.gathering = false;
     s.shift = false;
     s.items.clear();
     s.drawing = None;
@@ -1813,7 +1817,29 @@ fn gather(ui: &mut Ui, p: PointF) {
         let at = |x: i32, y: i32| PointF::new(((x - s.origin.0) as f32).clamp(0.0, s.size.0), ((y - s.origin.1) as f32).clamp(0.0, s.size.1));
         Some(RectF::from_points(at(g.x, g.y), at(g.x + g.w, g.y + g.h)))
     });
+    if !with(|s| std::mem::replace(&mut s.gathering, true)) {
+        log!("Print: Shift+arrastar juntando, mouse em ({:.0}, {:.0}), {}.", p.x, p.y, rect_text(r));
+    }
     set_selection(ui, r);
+}
+
+/// A área para o log.
+fn rect_text(r: Option<RectF>) -> String {
+    r.map_or_else(|| "sem area".to_string(), |r| format!("area {:.0}x{:.0} em ({:.0}, {:.0})", r.width, r.height, r.x, r.y))
+}
+
+/// O apertar e o soltar do botão no palco, no log: o que o editor recebeu e em que estado
+/// estava (o encaixe depende do botão principal e do Shift descido com o print aberto).
+fn log_pointer(what: &str, e: &PointerEvent) {
+    let (snap, dragging, editing, shift, sel, tool) = with(|s| (s.snap, s.anchor.is_some(), s.editing, s.shift, s.sel, s.tool));
+    log!(
+        "Print: {what} {:?} em ({:.0}, {:.0}); Shift no evento {}, na tecla {shift}; encaixe {snap}, arrasto {dragging}, escolhida {editing}, ferramenta {tool:?}, {}.",
+        e.button,
+        e.position.x,
+        e.position.y,
+        e.modifiers.shift,
+        rect_text(sel)
+    );
 }
 
 /// O Shift desta tela está apertado? (O do evento sozinho pode ser de antes do print.)
@@ -1833,6 +1859,7 @@ fn snap_wheel(ui: &mut Ui, steps: i32) {
 
 /// Apertou no palco (fora da barra e dos textos).
 fn stage_down(ui: &mut Ui, e: &PointerEvent) {
+    log_pointer("apertou", e);
     if e.button != PointerButton::Primary {
         return;
     }
@@ -2009,6 +2036,7 @@ fn stage_move(ui: &mut Ui, e: &PointerEvent) {
 }
 
 fn stage_up(ui: &mut Ui, e: &PointerEvent) {
+    log_pointer("soltou", e);
     if e.button == PointerButton::Secondary {
         // Na janela do NoOBS, o botão direito não joga a edição fora.
         if WHICH.get() == SHOT {
@@ -2050,6 +2078,9 @@ fn stage_up(ui: &mut Ui, e: &PointerEvent) {
     let Some(a) = with(|s| s.anchor.take()) else { return };
     // Encaixada, vale a janela (ou a junção do Shift+arrastar, que pode ter ficado vazia).
     let snapped = with(|s| {
+        if std::mem::take(&mut s.gathering) {
+            log!("Print: Shift+arrastar terminou com {}.", rect_text(s.sel));
+        }
         if !std::mem::take(&mut s.snap) {
             return None;
         }
@@ -2131,11 +2162,13 @@ fn bar_up(ui: &mut Ui, _e: &PointerEvent) {
 /// vai ao Memo em edição.
 fn key_down(ui: &mut Ui, k: &KeyEvent) {
     if k.key == Key::Shift {
-        let form = with(|s| {
-            s.shift = true;
-            s.form
-        });
-        if let Some(p) = form.and_then(|f| ui.pointer_position(f)) {
+        let (form, first) = with(|s| (s.form, !std::mem::replace(&mut s.shift, true)));
+        let pos = form.and_then(|f| ui.pointer_position(f));
+        // A tecla repete enquanto fica apertada: só a primeira descida vai ao log.
+        if first {
+            log!("Print: Shift desceu, mouse em {}.", pos.map_or_else(|| "lugar nenhum".to_string(), |p| format!("({:.0}, {:.0})", p.x, p.y)));
+        }
+        if let Some(p) = pos {
             snap_to(ui, p, true);
         }
         return;
@@ -2201,6 +2234,10 @@ fn wire(ui: &mut Ui, f: &crate::generated::FrmPrintComponents) {
     // O mouse saiu do palco (para a barra, um texto ou fora da tela): a prévia do Ponteiro some.
     on(ui, stage, "on_pointer_leave", |ui, _, _| {
         move_preview(ui, None);
+        // Sair do palco no meio de um encaixe ou arrasto apaga o encaixe: vai ao log.
+        if with(|s| s.snap || s.anchor.is_some()) {
+            log!("Print: o mouse saiu do palco com o encaixe ou um arrasto.");
+        }
         unsnap(ui);
     });
     on(ui, bar, "on_pointer_down", |ui, _, args| {
@@ -2241,6 +2278,7 @@ fn wire(ui: &mut Ui, f: &crate::generated::FrmPrintComponents) {
                     s.shift = false;
                     s.snap_off = false;
                 });
+                log!("Print: Shift subiu.");
                 unsnap(ui);
             }
             if k.key == Key::Escape && with(|s| std::mem::take(&mut s.esc_down)) {

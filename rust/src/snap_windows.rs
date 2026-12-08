@@ -146,11 +146,19 @@ fn ignored(h: HWND) -> bool {
                 return true;
             }
         }
-        let mut buf = [0u16; 64];
-        let n = GetClassNameW(h, &mut buf) as usize;
-        matches!(String::from_utf16_lossy(&buf[..n]).as_str(), "Progman" | "WorkerW")
+        matches!(class_name(h).as_str(), "Progman" | "WorkerW")
     }
 }
+
+/// A classe da janela (no log, no lugar do título, que pode ter dado do usuário).
+fn class_name(h: HWND) -> String {
+    let mut buf = [0u16; 64];
+    let n = unsafe { GetClassNameW(h, &mut buf) } as usize;
+    String::from_utf16_lossy(&buf[..n])
+}
+
+/// Quantas janelas (as da frente) vão ao log a cada print.
+const LOGGED: usize = 12;
 
 unsafe extern "system" fn child_proc(h: HWND, lparam: LPARAM) -> BOOL {
     let win = &mut *(lparam.0 as *mut SnapWindow);
@@ -170,6 +178,9 @@ unsafe extern "system" fn window_proc(h: HWND, lparam: LPARAM) -> BOOL {
     if let Some(rect) = visible_rect(h) {
         let mut win = SnapWindow { rect, parts: Vec::new(), desktop: false };
         let _ = EnumChildWindows(Some(h), Some(child_proc), LPARAM(&mut win as *mut SnapWindow as isize));
+        if list.len() < LOGGED {
+            crate::log!("Print: janela {} para o encaixe: {} {}x{} em ({}, {}), {} parte(s).", list.len() + 1, class_name(h), rect.w, rect.h, rect.x, rect.y, win.parts.len());
+        }
         list.push(win);
     }
     true.into()
@@ -189,6 +200,8 @@ pub fn list() -> Vec<SnapWindow> {
         let _ = EnumWindows(Some(window_proc), data);
         let _ = EnumDisplayMonitors(None, None, Some(monitor_proc), data);
     }
+    let monitors = out.iter().filter(|w| w.desktop).count();
+    crate::log!("Print: {} janela(s) e {monitors} monitor(es) para o encaixe.", out.len() - monitors);
     out
 }
 
