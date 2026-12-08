@@ -1,5 +1,5 @@
 //! As janelas da tela e as partes delas, para o print se encaixar na que está sob o mouse (o
-//! Ctrl do editor do print, `print_editor`).
+//! Shift do editor do print, `print_editor`).
 //!
 //! A lista é a do instante do atalho, como a imagem congelada: depois, quem cobre a tela é o
 //! próprio editor. As partes são as janelas filhas (a página do navegador, a lista de arquivos,
@@ -28,6 +28,8 @@ const MIN_SIDE: i32 = 16;
 pub struct SnapWindow {
     pub rect: AreaRect,
     pub parts: Vec<AreaRect>,
+    /// Um monitor (a área de trabalho vazia), não uma janela.
+    pub desktop: bool,
 }
 
 fn contains(r: AreaRect, x: i32, y: i32) -> bool {
@@ -54,6 +56,50 @@ pub fn chain_at(list: &[SnapWindow], x: i32, y: i32) -> Vec<AreaRect> {
     parts.dedup_by(|a, b| same(*a, *b));
     parts.push(win.rect);
     parts
+}
+
+/// A distância entre os pontos que [`gather`] olha: menos que o [`MIN_SIDE`], para nenhuma
+/// parte escapar.
+pub const GATHER_STEP: i32 = MIN_SIDE / 2;
+
+fn union(a: AreaRect, b: AreaRect) -> AreaRect {
+    let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+    AreaRect { x, y, w: (a.x + a.w).max(b.x + b.w) - x, h: (a.y + a.h).max(b.y + b.h) - y }
+}
+
+/// O Shift+arrastar de `a` a `b`: a junção do que aparece dentro do retângulo entre eles,
+/// como na seleção do Explorer (recolher o arrasto tira o que ficou de fora). Em cada ponto
+/// vale a janela da frente, na parte `up` passos acima da menor (a roda); a área de trabalho
+/// vazia não entra. `None`: só área de trabalho.
+pub fn gather(list: &[SnapWindow], a: (i32, i32), b: (i32, i32), up: usize) -> Option<AreaRect> {
+    let (x0, x1, y0, y1) = (a.0.min(b.0), a.0.max(b.0), a.1.min(b.1), a.1.max(b.1));
+    let mut out: Option<AreaRect> = None;
+    let mut y = y0;
+    loop {
+        let mut x = x0;
+        loop {
+            let win = list.iter().find(|w| contains(w.rect, x, y)).filter(|w| !w.desktop);
+            if let Some(win) = win {
+                // Sem partes, é a janela (sem montar a cadeia a cada ponto).
+                let r = if win.parts.is_empty() {
+                    win.rect
+                } else {
+                    let chain = chain_at(std::slice::from_ref(win), x, y);
+                    chain.get(up).or(chain.last()).copied().unwrap_or(win.rect)
+                };
+                out = Some(out.map_or(r, |o| union(o, r)));
+            }
+            if x >= x1 {
+                break;
+            }
+            x = (x + GATHER_STEP).min(x1);
+        }
+        if y >= y1 {
+            break;
+        }
+        y = (y + GATHER_STEP).min(y1);
+    }
+    out
 }
 
 fn area(r: RECT) -> AreaRect {
@@ -122,7 +168,7 @@ unsafe extern "system" fn window_proc(h: HWND, lparam: LPARAM) -> BOOL {
         return true.into();
     }
     if let Some(rect) = visible_rect(h) {
-        let mut win = SnapWindow { rect, parts: Vec::new() };
+        let mut win = SnapWindow { rect, parts: Vec::new(), desktop: false };
         let _ = EnumChildWindows(Some(h), Some(child_proc), LPARAM(&mut win as *mut SnapWindow as isize));
         list.push(win);
     }
@@ -131,7 +177,7 @@ unsafe extern "system" fn window_proc(h: HWND, lparam: LPARAM) -> BOOL {
 
 unsafe extern "system" fn monitor_proc(_: HMONITOR, _: HDC, r: *mut RECT, lparam: LPARAM) -> BOOL {
     let list = &mut *(lparam.0 as *mut Vec<SnapWindow>);
-    list.push(SnapWindow { rect: area(*r), parts: Vec::new() });
+    list.push(SnapWindow { rect: area(*r), parts: Vec::new(), desktop: true });
     true.into()
 }
 
@@ -158,12 +204,20 @@ mod tests {
     /// a janela inteira não vira outra escolha.
     #[test]
     fn da_menor_parte_ate_a_janela_da_frente() {
-        let front = SnapWindow { rect: r(0, 0, 400, 300), parts: vec![r(0, 0, 400, 299), r(0, 40, 400, 260), r(10, 50, 100, 30)] };
-        let back = SnapWindow { rect: r(-100, 0, 1000, 800), parts: vec![r(0, 0, 900, 700)] };
-        let list = [front, back];
+        let front = SnapWindow { rect: r(0, 0, 400, 300), parts: vec![r(0, 0, 400, 299), r(0, 40, 400, 260), r(10, 50, 100, 30)], desktop: false };
+        let back = SnapWindow { rect: r(-100, 0, 1000, 800), parts: vec![r(0, 0, 900, 700)], desktop: false };
+        let monitor = SnapWindow { rect: r(-100, 0, 2000, 1000), parts: Vec::new(), desktop: true };
+        let list = [front, back, monitor];
         assert_eq!(chain_at(&list, 20, 60), vec![r(10, 50, 100, 30), r(0, 40, 400, 260), r(0, 0, 400, 300)]);
         assert_eq!(chain_at(&list, 20, 10), vec![r(0, 0, 400, 300)], "na barra de título, a janela");
         assert_eq!(chain_at(&list, -50, 10), vec![r(-100, 0, 1000, 800)]);
+        assert_eq!(chain_at(&list, 1500, 10), vec![r(-100, 0, 2000, 1000)]);
+        // O arrasto: o retângulo pega o que toca, na parte do passo da roda, sem o monitor.
+        assert_eq!(gather(&list, (20, 60), (20, 60), 0), Some(r(10, 50, 100, 30)));
+        assert_eq!(gather(&list, (20, 60), (20, 60), 1), Some(r(0, 40, 400, 260)));
+        assert_eq!(gather(&list, (20, 60), (500, 10), 0), Some(union(r(0, 0, 400, 300), r(0, 0, 900, 700))));
+        assert_eq!(gather(&list, (20, 60), (500, 10), 1), Some(union(r(0, 0, 400, 300), r(-100, 0, 1000, 800))));
+        assert_eq!(gather(&list, (1000, 10), (1500, 900), 0), None, "só a área de trabalho");
         assert!(chain_at(&list, 5000, 10).is_empty());
     }
 

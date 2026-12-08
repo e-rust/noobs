@@ -153,7 +153,7 @@ fn px(d: &ShotDone, x: i32, y: i32) -> (u8, u8, u8) {
 }
 
 /// Com o Shift, a área se encaixa na janela (ou na parte dela) sob o mouse: o clique escolhe,
-/// soltar o Shift desfaz, a roda vai da parte para a janela e arrastar faz uma área livre. Com
+/// soltar o Shift desfaz e a roda vai da parte para a janela. Com
 /// uma área escolhida, o Shift não mexe nela; o Shift+clique fora dela troca pela janela. O
 /// Shift do evento sem a tecla descida neste print (o de um Shift+Enter do print anterior, que
 /// subiu em outra janela) não conta.
@@ -164,8 +164,8 @@ fn shift_encaixa_na_janela() {
     let r = |x: i32, y: i32, w: i32, h: i32| AreaRect { x: x - 1920, y, w, h };
     with(|s| {
         s.windows = vec![
-            SnapWindow { rect: r(100, 100, 400, 300), parts: vec![r(100, 140, 400, 260)] },
-            SnapWindow { rect: r(-50, 0, 900, 700), parts: Vec::new() },
+            SnapWindow { rect: r(100, 100, 400, 300), parts: vec![r(100, 140, 400, 260)], desktop: false },
+            SnapWindow { rect: r(-50, 0, 900, 700), parts: Vec::new(), desktop: false },
         ]
     });
     let sh = |x: f32, y: f32| PointerEvent { modifiers: Modifiers { shift: true, ..Default::default() }, ..Ed::ev(x, y, PointerButton::Primary) };
@@ -215,12 +215,92 @@ fn shift_encaixa_na_janela() {
     e.h.ui.pointer_up(e.form, sh(700.0, 600.0));
     assert_eq!(state(), (Some(back), true));
 
-    // Shift+arrastar fora da área: uma área livre.
+    // Shift+arrastar fora da área e fora de toda janela: uma área livre.
     e.h.ui.pointer_move(e.form, sh(860.0, 720.0));
     e.h.ui.pointer_down(e.form, sh(860.0, 720.0));
     e.h.ui.pointer_move(e.form, sh(960.0, 770.0));
     e.h.ui.pointer_up(e.form, sh(960.0, 770.0));
     assert_eq!(state(), (Some(RectF::new(860.0, 720.0, 100.0, 50.0)), true));
+}
+
+/// Shift+arrastar junta numa área só as janelas (ou as partes) dentro do retângulo do arrasto,
+/// e recolher tira o que saiu dele; a área de trabalho vazia não entra, nem a do começo. Sem
+/// nenhuma janela, nada muda. Com a área escolhida, o Shift+clique dentro dela escolhe a janela
+/// de dentro.
+#[test]
+fn shift_arrastar_junta_as_janelas() {
+    let _t = crate::testkit::begin();
+    let mut e = Ed::open();
+    let r = |x: i32, y: i32, w: i32, h: i32| AreaRect { x: x - 1920, y, w, h };
+    with(|s| {
+        s.windows = vec![
+            SnapWindow { rect: r(100, 100, 200, 200), parts: vec![r(100, 140, 200, 160)], desktop: false },
+            SnapWindow { rect: r(400, 100, 200, 200), parts: Vec::new(), desktop: false },
+            SnapWindow { rect: r(0, 0, 1900, 1000), parts: Vec::new(), desktop: true },
+        ]
+    });
+    let sh = |x: f32, y: f32| PointerEvent { modifiers: Modifiers { shift: true, ..Default::default() }, ..Ed::ev(x, y, PointerButton::Primary) };
+    let k = KeyEvent { key: Key::Shift, modifiers: Modifiers { shift: true, ..Default::default() }, ..Default::default() };
+    e.h.ui.key_down(e.form, k);
+    e.h.settle();
+    let state = || with(|s| (s.sel, s.editing));
+
+    // Da parte da primeira janela até a segunda, passando pela área de trabalho.
+    e.h.ui.pointer_move(e.form, sh(150.0, 200.0));
+    assert_eq!(state(), (Some(RectF::new(100.0, 140.0, 200.0, 160.0)), false));
+    e.h.ui.pointer_down(e.form, sh(150.0, 200.0));
+    e.h.ui.pointer_move(e.form, sh(350.0, 200.0));
+    assert_eq!(state(), (Some(RectF::new(100.0, 140.0, 200.0, 160.0)), false), "o vão entre elas não entra");
+    e.h.ui.pointer_move(e.form, sh(450.0, 150.0));
+    let both = RectF::new(100.0, 100.0, 500.0, 200.0);
+    assert_eq!(state(), (Some(both), false));
+    e.h.ui.pointer_move(e.form, sh(250.0, 200.0));
+    assert_eq!(state(), (Some(RectF::new(100.0, 140.0, 200.0, 160.0)), false), "recolher tira a segunda");
+    e.h.ui.pointer_move(e.form, sh(450.0, 150.0));
+    e.h.ui.pointer_move(e.form, sh(450.0, 600.0));
+    e.h.ui.pointer_up(e.form, sh(450.0, 600.0));
+    assert_eq!(state(), (Some(both), true));
+
+    // Escolhida a junção, o Shift+clique dentro dela escolhe a janela de dentro.
+    e.h.ui.pointer_down(e.form, sh(450.0, 150.0));
+    e.h.ui.pointer_up(e.form, sh(450.0, 150.0));
+    assert_eq!(state(), (Some(RectF::new(400.0, 100.0, 200.0, 200.0)), true));
+    // Sem o Shift e sem ferramenta, arrastar dentro dela move a área.
+    with(|s| s.tool = None);
+    let ev = |x: f32, y: f32| Ed::ev(x, y, PointerButton::Primary);
+    e.h.ui.pointer_down(e.form, ev(450.0, 150.0));
+    e.h.ui.pointer_move(e.form, ev(460.0, 160.0));
+    e.h.ui.pointer_up(e.form, ev(460.0, 160.0));
+    assert_eq!(state(), (Some(RectF::new(410.0, 110.0, 200.0, 200.0)), true));
+
+    // Começando na área de trabalho: só a janela do caminho, sem o monitor.
+    let mut e = Ed::open();
+    with(|s| {
+        s.windows = vec![
+            SnapWindow { rect: r(400, 100, 200, 200), parts: Vec::new(), desktop: false },
+            SnapWindow { rect: r(0, 0, 1900, 1000), parts: Vec::new(), desktop: true },
+        ]
+    });
+    e.h.ui.key_down(e.form, k);
+    e.h.settle();
+    e.h.ui.pointer_move(e.form, sh(800.0, 600.0));
+    e.h.ui.pointer_down(e.form, sh(800.0, 600.0));
+    e.h.ui.pointer_move(e.form, sh(700.0, 500.0));
+    assert_eq!(state(), (None, false), "nada ainda");
+    e.h.ui.pointer_move(e.form, sh(500.0, 200.0));
+    e.h.ui.pointer_up(e.form, sh(500.0, 200.0));
+    assert_eq!(state(), (Some(RectF::new(400.0, 100.0, 200.0, 200.0)), true));
+
+    // Só área de trabalho no caminho: nada escolhido.
+    let mut e = Ed::open();
+    with(|s| s.windows = vec![SnapWindow { rect: r(0, 0, 1900, 1000), parts: Vec::new(), desktop: true }]);
+    e.h.ui.key_down(e.form, k);
+    e.h.settle();
+    e.h.ui.pointer_move(e.form, sh(800.0, 600.0));
+    e.h.ui.pointer_down(e.form, sh(800.0, 600.0));
+    e.h.ui.pointer_move(e.form, sh(700.0, 500.0));
+    e.h.ui.pointer_up(e.form, sh(700.0, 500.0));
+    assert_eq!(state(), (None, false));
 }
 
 /// Soltar a seleção não termina: a área fica com a barra. Arrastar dentro dela faz uma seta

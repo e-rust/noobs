@@ -21,8 +21,12 @@
 //!
 //! Sem área escolhida, com o Shift apertado, a área se encaixa na janela sob o mouse, ou na
 //! parte dela (a página do navegador, uma lista...), e o clique a escolhe; a roda passa da parte
-//! para a janela inteira e volta. Arrastar continua escolhendo uma área livre. Com uma área já
-//! escolhida, o Shift não mexe nela: o Shift+clique fora dela troca pela janela clicada.
+//! para a janela inteira e volta. Shift+arrastar junta numa área só as janelas (ou as partes)
+//! dentro do retângulo do arrasto, como a seleção do Explorer (recolher tira o que ficou de
+//! fora); a área de trabalho vazia não entra. Arrastar sem o Shift continua escolhendo uma área
+//! livre. Com uma área já escolhida, passar o mouse com o Shift não mexe nela: o Shift+clique,
+//! fora ou dentro dela, troca pela janela ou parte clicada (e o Shift+arrastar, pela junção).
+//! As alças continuam puxando os lados.
 //! Só vale o Shift apertado com o print aberto: o atalho que fecha o print na descida da tecla
 //! (Ctrl+C, Shift+Enter) deixa o soltar dela para outra janela, e o modificador do evento do
 //! mouse ficaria apertado no print seguinte.
@@ -1799,6 +1803,19 @@ fn unsnap(ui: &mut Ui) {
     }
 }
 
+/// O Shift+arrastar até `p`: a junção das janelas (ou das partes, no passo da roda) dentro do
+/// retângulo do arrasto ([`snap_windows::gather`]); recolher tira o que ficou de fora. A área
+/// de trabalho vazia não entra: passar entre duas janelas não pega o monitor.
+fn gather(ui: &mut Ui, p: PointF) {
+    let r = with(|s| {
+        let screen = |q: PointF| (q.x.floor() as i32 + s.origin.0, q.y.floor() as i32 + s.origin.1);
+        let g = snap_windows::gather(&s.windows, screen(s.anchor?), screen(p), s.snap_up)?;
+        let at = |x: i32, y: i32| PointF::new(((x - s.origin.0) as f32).clamp(0.0, s.size.0), ((y - s.origin.1) as f32).clamp(0.0, s.size.1));
+        Some(RectF::from_points(at(g.x, g.y), at(g.x + g.w, g.y + g.h)))
+    });
+    set_selection(ui, r);
+}
+
 /// O Shift desta tela está apertado? (O do evento sozinho pode ser de antes do print.)
 fn shift_held(shift: bool) -> bool {
     shift && with(|s| s.shift)
@@ -1829,7 +1846,7 @@ fn stage_down(ui: &mut Ui, e: &PointerEvent) {
         refresh_bar(ui);
         return;
     }
-    // Encaixada numa janela: soltar sem arrastar a escolhe; arrastar faz uma área livre.
+    // Encaixada numa janela: soltar sem arrastar a escolhe; arrastar junta as outras ([`gather`]).
     if with(|s| {
         if s.snap {
             s.prev_sel = None;
@@ -1840,30 +1857,30 @@ fn stage_down(ui: &mut Ui, e: &PointerEvent) {
         return;
     }
     let (editing, sel, width, color, tool, k) = with(|s| (s.editing, s.sel, s.width, s.color, s.tool, s.k));
+    // Com uma área escolhida, o Shift+clique (fora ou dentro dela) troca pela janela ou parte
+    // clicada: soltar sem arrastar a escolhe; arrastando, junta as do arrasto, e sem nada a de
+    // antes volta.
+    let snap_at = with(|s| snap_target(s, p)).filter(|_| editing && sel.is_some() && shift_held(e.modifiers.shift));
     // Uma alça (com qualquer ferramenta) puxa os lados; dentro, sem ferramenta, arrastar
-    // move a área inteira.
-    let grab = sel.filter(|_| editing).and_then(|r| handle_at(r, p, k).or_else(|| (tool.is_none() && r.contains(p)).then_some(Grab::Move)).map(|g| (g, r)));
+    // move a área inteira (com o Shift, sobre uma janela, vale o encaixe).
+    let grab = sel.filter(|_| editing).and_then(|r| handle_at(r, p, k).or_else(|| (tool.is_none() && snap_at.is_none() && r.contains(p)).then_some(Grab::Move)).map(|g| (g, r)));
     if let Some((g, r)) = grab {
         end_typing(ui);
         with(|s| s.adjust = Some((g, p, r)));
         return;
     }
-    // Com uma área escolhida, o Shift+clique fora dela troca pela janela clicada (soltar sem
-    // arrastar a escolhe; arrastando, é uma área livre, e sem área a de antes volta).
-    if editing && sel.is_some_and(|r| !r.contains(p)) && shift_held(e.modifiers.shift) {
-        if let Some(r) = with(|s| snap_target(s, p)) {
-            end_typing(ui);
-            with(|s| {
-                s.prev_sel = s.sel;
-                s.editing = false;
-                s.snap = true;
-                s.anchor = Some(p);
-            });
-            set_selection(ui, Some(r));
-            damage_stage(ui);
-            refresh_bar(ui);
-            return;
-        }
+    if let Some(r) = snap_at {
+        end_typing(ui);
+        with(|s| {
+            s.prev_sel = s.sel;
+            s.editing = false;
+            s.snap = true;
+            s.anchor = Some(p);
+        });
+        set_selection(ui, Some(r));
+        damage_stage(ui);
+        refresh_bar(ui);
+        return;
     }
     if editing && sel.is_some_and(|r| r.contains(p)) {
         let (x, y) = (p.x, p.y);
@@ -1976,7 +1993,11 @@ fn stage_move(ui: &mut Ui, e: &PointerEvent) {
         if with(|s| s.snap && (p.x - a.x).abs().max((p.y - a.y).abs()) < sx(s.k, 6.0)) {
             return;
         }
-        with(|s| s.snap = false);
+        // Encaixada (o Shift apertado no clique): arrastar junta o que o mouse encontra.
+        if with(|s| s.snap) {
+            gather(ui, p);
+            return;
+        }
         set_selection(ui, Some(RectF::from_points(a, with(|s| inside(s, p)))));
         return;
     }
@@ -2027,14 +2048,15 @@ fn stage_up(ui: &mut Ui, e: &PointerEvent) {
         return;
     }
     let Some(a) = with(|s| s.anchor.take()) else { return };
+    // Encaixada, vale a janela (ou a junção do Shift+arrastar, que pode ter ficado vazia).
     let snapped = with(|s| {
         if !std::mem::take(&mut s.snap) {
             return None;
         }
         s.snap_off = true;
-        s.sel
+        Some(s.sel)
     });
-    let r = snapped.unwrap_or_else(|| RectF::from_points(a, with(|s| inside(s, p))));
+    let r = snapped.unwrap_or_else(|| Some(RectF::from_points(a, with(|s| inside(s, p))))).unwrap_or_default();
     if r.width >= MIN_SIZE && r.height >= MIN_SIZE {
         // A área do print fica, com a barra; as marcas vêm depois.
         // Num print salvo, quem arredonda são os pixels dele (`Edit::pixels`).
