@@ -429,6 +429,45 @@ struct VideoParts {
     motion: Option<MotionDetector>,
 }
 
+/// Abre o encoder escolhido; se ele recusar, os outros na ordem de [`fallback_codecs`]. O da
+/// placa pode recusar um tamanho que o teste de 1280x720 não pega: o AV1 da NVENC não abriu
+/// numa área de 864x64 (`avcodec_open2: -22`) e a gravação nem começava.
+fn open_encoder(dev: &Device, cfg: &VideoEncoderConfig) -> Result<AvVideoEncoder, String> {
+    let err = match AvVideoEncoder::open(dev, cfg) {
+        Ok(enc) => return Ok(enc),
+        Err(e) => e,
+    };
+    for codec in fallback_codecs(&cfg.codec) {
+        let alt = VideoEncoderConfig { codec: codec.clone(), ..cfg.clone() };
+        match AvVideoEncoder::open(dev, &alt) {
+            Ok(enc) => {
+                log!("Captura: \"{}\" nao abriu em {}x{} ({err}); gravando com \"{codec}\".", cfg.codec, cfg.width, cfg.height);
+                return Ok(enc);
+            }
+            Err(e) => log!("Captura: \"{codec}\" tambem nao abriu: {e}"),
+        }
+    }
+    Err(err)
+}
+
+/// Os encoders a tentar quando `codec` recusa: os outros codecs da mesma placa, do AV1 ao
+/// H.264, e por fim o x264 (por software, sempre presente).
+fn fallback_codecs(codec: &str) -> Vec<String> {
+    let c = codec.to_ascii_lowercase();
+    let mut out = Vec::new();
+    if let Some(suffix) = ["_nvenc", "_amf"].into_iter().find(|s| c.ends_with(s)) {
+        let base = &c[..c.len() - suffix.len()];
+        let order = ["av1", "hevc", "h264"];
+        if let Some(i) = order.iter().position(|b| *b == base) {
+            out.extend(order[i + 1..].iter().map(|b| format!("{b}{suffix}")));
+        }
+    }
+    if c != "libx264" {
+        out.push("libx264".to_string());
+    }
+    out
+}
+
 fn build_video(cfg: &SessionConfig) -> Result<VideoParts, String> {
     let dev = Device::create()?;
     let mut sources: Vec<Box<dyn VideoSource>> = Vec::new();
@@ -442,7 +481,7 @@ fn build_video(cfg: &SessionConfig) -> Result<VideoParts, String> {
     }
     let comp = Compositor::new(&dev, cfg.width, cfg.height)?;
     let conv = Nv12Converter::new(&dev, cfg.width, cfg.height)?;
-    let enc = AvVideoEncoder::open(&dev, &cfg.encoder)?;
+    let enc = open_encoder(&dev, &cfg.encoder)?;
     let motion = match cfg.motion {
         Some(_) => Some(MotionDetector::new(&dev, cfg.width, cfg.height)?),
         None => None,
@@ -599,4 +638,18 @@ fn audio_thread(mut mixer: AudioMixer, mut encoders: Vec<Box<dyn AudioEncoder>>,
         }
     }
     log!("Captura: audio encerrado — {k} blocos ({:.2} s).", (k * BLOCK_FRAMES as u64) as f64 / super::audio::SAMPLE_RATE as f64);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fallback_codecs;
+
+    #[test]
+    fn encoder_recusado_tenta_os_outros() {
+        assert_eq!(fallback_codecs("av1_nvenc"), ["hevc_nvenc", "h264_nvenc", "libx264"]);
+        assert_eq!(fallback_codecs("hevc_amf"), ["h264_amf", "libx264"]);
+        assert_eq!(fallback_codecs("h264_nvenc"), ["libx264"]);
+        assert_eq!(fallback_codecs("libsvtav1"), ["libx264"]);
+        assert!(fallback_codecs("libx264").is_empty());
+    }
 }

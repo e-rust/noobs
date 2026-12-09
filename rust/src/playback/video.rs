@@ -107,6 +107,10 @@ impl Dec {
             d.gpu = GpuConv::new(d.hw_dev);
         } else {
             d.dec = None;
+            // A tentativa na placa pode ter lido o arquivo até o fim sem tirar quadro (o AV1
+            // de um recorte pequeno, como 860x78, que a placa recusa): o software começa do
+            // início, senão só encontra o fim e não entrega nada.
+            d.input.rewind();
             let par = unsafe { d.input.stream(v_idx as u32).and_then(|s| s.codecpar.as_ref()) }.ok_or("codecpar")?;
             d.dec = Some(CodecCtx::open_decoder_for(par, true).ok_or("nenhum decoder abriu")?);
             if d.probe() == AV_PIX_FMT_NONE {
