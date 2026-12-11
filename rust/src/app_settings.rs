@@ -21,7 +21,7 @@ use aylis::prelude::*;
 
 use crate::app_view::with_ui;
 use crate::bridge::{self, hotkeys as bhk, recording, replay, settings, shell, transcribe as btr, video_test};
-use crate::hotkeys::{Item, Mode, ShotTarget};
+use crate::hotkeys::{Item, Mode, ShotTarget, SHOT_TOOLS};
 use crate::types::GpuVendor;
 use crate::view::{Device, LocalAsrInfo, QueueItem, ReplayState, RootFolder, TranscribeState, UpdateInfo, VideoTestState};
 use crate::{config, encoder, hotkey, lang, log};
@@ -1535,8 +1535,12 @@ pub mod general {
         }
     }
 
+    /// Só quando muda de verdade: a caixa volta ao estado real depois (o que pode disparar
+    /// este evento de novo, já igual).
     pub fn autostart(on: bool) {
-        shell::handle_set_autostart(on);
+        if on != crate::autostart::is_autostart_enabled() {
+            shell::handle_set_autostart(on);
+        }
     }
 
     pub fn run_as_admin(on: bool) {
@@ -1886,7 +1890,8 @@ fn hotkey_cards(ui: &mut Ui, frm: &g::FraHotkeysComponents) {
         if it.mode == Mode::Screenshot {
             card.lyShot.set_visible(ui, true);
             card.lyShotInfo.set_visible(ui, true);
-            let w = text_width(ui, card.lblShotTarget.id, &card.lblShotTarget.text(ui)).max(140.0);
+            // Os dois rótulos com a largura do maior: os combos ficam alinhados.
+            let w = text_width(ui, card.lblShotTarget.id, &card.lblShotTarget.text(ui)).max(text_width(ui, card.lblShotTool.id, &card.lblShotTool.text(ui))).max(140.0);
             card.lblShotTarget.set_width(ui, f64::from(w));
             let labels: Vec<String> = ShotTarget::ALL.iter().map(|t| lang::tr_of("hotkeys.shot", t.as_str())).collect();
             card.cmbShotTarget.set_items(ui, &labels);
@@ -1900,9 +1905,10 @@ fn hotkey_cards(ui: &mut Ui, frm: &g::FraHotkeysComponents) {
                     if target != ShotTarget::Area {
                         it.area = None;
                     }
-                    // A última área, só com a seleção na hora.
+                    // A última área e a ferramenta ao abrir, só com a seleção na hora.
                     if target != ShotTarget::Select {
                         it.last_area = false;
+                        it.start_tool.clear();
                     }
                 });
             });
@@ -1913,6 +1919,17 @@ fn hotkey_cards(ui: &mut Ui, frm: &g::FraHotkeysComponents) {
             ui.on(chk.id, "on_change", move |ui, _, _| {
                 let on = chk.checked(ui);
                 hk_update(i, |it| it.last_area = on);
+            });
+            // Com a seleção na hora: a ferramenta com que o editor abre.
+            card.lyShotTool.set_visible(ui, it.target == ShotTarget::Select);
+            card.lblShotTool.set_width(ui, f64::from(w));
+            let labels: Vec<String> = SHOT_TOOLS.iter().map(|t| lang::tr_of("hotkeys.shotTool", t)).collect();
+            card.cmbShotTool.set_items(ui, &labels);
+            card.cmbShotTool.set_item_index(ui, SHOT_TOOLS.iter().position(|t| *t == it.start_tool).unwrap_or(0) as i64);
+            let cmb = card.cmbShotTool;
+            ui.on(cmb.id, "on_change", move |ui, _, _| {
+                let tool = SHOT_TOOLS.get(item_of(ui, cmb)).copied().unwrap_or_default().to_owned();
+                hk_update(i, |it| it.start_tool = tool);
             });
             // Salvo, o print abre no visualizador (em qualquer alvo).
             card.lyShotOpen.set_visible(ui, true);

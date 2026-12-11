@@ -30,6 +30,8 @@ impl FraGeneral {
 
     pub fn general_autostart(&mut self, ui: &mut Ui, _sender: ComponentId, _args: &EventArgs) {
         general::autostart(self.chkAutostart.checked(ui));
+        // Sem dar (o motivo aparece num aviso), a caixa mostra o que ficou valendo.
+        self.chkAutostart.set_checked(ui, crate::autostart::is_autostart_enabled());
     }
 
     pub fn general_run_as_admin(&mut self, ui: &mut Ui, _sender: ComponentId, _args: &EventArgs) {

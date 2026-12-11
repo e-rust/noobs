@@ -173,6 +173,7 @@ pub fn register(ui: &mut Ui) {
     ui.register_handler("frmSettings.settings_resize", aylis::prelude::instances::form_handler(FrmSettings::settings_resize));
     ui.register_form_class("frmPlayer", FrmPlayer::bind);
     ui.register_handler("frmPlayer.player_side_close", aylis::prelude::instances::form_handler(FrmPlayer::player_side_close));
+    ui.register_handler("frmPlayer.player_tr_copy_menu", aylis::prelude::instances::form_handler(FrmPlayer::player_tr_copy_menu));
     ui.register_handler("frmPlayer.player_tr_search", aylis::prelude::instances::form_handler(FrmPlayer::player_tr_search));
     ui.register_handler("frmPlayer.player_side_scroll", aylis::prelude::instances::form_handler(FrmPlayer::player_side_scroll));
     ui.register_handler("frmPlayer.player_stage_resize", aylis::prelude::instances::form_handler(FrmPlayer::player_stage_resize));
@@ -187,6 +188,7 @@ pub fn register(ui: &mut Ui) {
     ui.register_handler("frmPlayer.player_volume", aylis::prelude::instances::form_handler(FrmPlayer::player_volume));
     ui.register_handler("frmPlayer.player_transcript", aylis::prelude::instances::form_handler(FrmPlayer::player_transcript));
     ui.register_handler("frmPlayer.player_flash_frame", aylis::prelude::instances::form_handler(FrmPlayer::player_flash_frame));
+    ui.register_handler("frmPlayer.player_tr_copy", aylis::prelude::instances::form_handler(FrmPlayer::player_tr_copy));
     ui.register_form_class("frmViewer", FrmViewer::bind);
     ui.register_form_class("frmExport", FrmExport::bind);
     ui.register_handler("frmExport.export_page_resize", aylis::prelude::instances::form_handler(FrmExport::export_page_resize));

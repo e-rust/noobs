@@ -684,6 +684,7 @@ pub fn run() {
             return;
         }
         crate::assets::remove_old_ui_folders();
+        crate::autostart::repair();
 
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok();
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);

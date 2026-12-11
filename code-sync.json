@@ -11,7 +11,7 @@
     "fraFiles.files_print_dir": 1,
     "fraFiles.files_prints_in_library": 1,
     "fraFiles.files_record_dir": 2,
-    "fraGeneral.general_autostart": 2,
+    "fraGeneral.general_autostart": 3,
     "fraGeneral.general_close_to_tray": 2,
     "fraGeneral.general_hibernate": 2,
     "fraGeneral.general_language": 2,
@@ -156,6 +156,8 @@
     "frmPlayer.player_side_scroll": 1,
     "frmPlayer.player_speed": 1,
     "frmPlayer.player_stage_resize": 1,
+    "frmPlayer.player_tr_copy": 1,
+    "frmPlayer.player_tr_copy_menu": 1,
     "frmPlayer.player_tr_search": 2,
     "frmPlayer.player_transcript": 1,
     "frmPlayer.player_volume": 2,
@@ -350,8 +352,11 @@
         "frmPlayer/btnPlayerClose.on_click": "player_close",
         "frmPlayer/btnSideClose.on_click": "player_side_close",
         "frmPlayer/btnSpeed.on_click": "player_speed",
+        "frmPlayer/btnTrCopy.on_click": "player_tr_copy_menu",
         "frmPlayer/edTrSearch.on_change": "player_tr_search",
         "frmPlayer/frmVideo.on_resize": "player_stage_resize",
+        "frmPlayer/miTrCopyJson.on_click": "player_tr_copy",
+        "frmPlayer/miTrCopyText.on_click": "player_tr_copy",
         "frmPlayer/pnlCcCaptions.on_click": "player_captions",
         "frmPlayer/pnlCcTranscript.on_click": "player_transcript",
         "frmPlayer/scrPlayerSide.on_scroll": "player_side_scroll",
@@ -418,8 +423,8 @@
           "seen": 2
         },
         "fraGeneral.general_autostart": {
-          "hash": "v2:eac85d4eadb8864f",
-          "seen": 2
+          "hash": "v2:6263cbfae34ff6e9",
+          "seen": 3
         },
         "fraGeneral.general_close_to_tray": {
           "hash": "v2:f2c2cee3e633f48d",
@@ -997,6 +1002,14 @@
           "hash": "v2:284e7f81e06a654d",
           "seen": 1
         },
+        "frmPlayer.player_tr_copy": {
+          "hash": "v2:93d02b333872532f",
+          "seen": 1
+        },
+        "frmPlayer.player_tr_copy_menu": {
+          "hash": "v2:f3b5be43ef096122",
+          "seen": 1
+        },
         "frmPlayer.player_tr_search": {
           "hash": "v2:6028e0ed74737b69",
           "seen": 2
@@ -1095,6 +1108,7 @@
     "btnThemeLight",
     "btnThemeSystem",
     "btnTrCancel",
+    "btnTrCopy",
     "btnTrEngine",
     "btnTrPending",
     "btnTranscript",
@@ -1179,6 +1193,7 @@
     "cmbReplayMemory",
     "cmbReplaySeconds",
     "cmbShotTarget",
+    "cmbShotTool",
     "cmbTrLanguage",
     "crpExCrop",
     "dotDefault",
@@ -1479,6 +1494,7 @@
     "lblSetTitle",
     "lblShotInfo",
     "lblShotTarget",
+    "lblShotTool",
     "lblSideEmpty",
     "lblSideLoading",
     "lblSideTitle",
@@ -1663,6 +1679,7 @@
     "lyShotLast",
     "lyShotOpen",
     "lyShotTexts",
+    "lyShotTool",
     "lySide",
     "lySideBody",
     "lySources",
@@ -1714,10 +1731,13 @@
     "miRecReveal",
     "miRecSep",
     "miRecTranscribe",
+    "miTrCopyJson",
+    "miTrCopyText",
     "mtrLevel",
     "pmLibEmpty",
     "pmLibFolder",
     "pmLibRecording",
+    "pmTrCopy",
     "pnlAlt",
     "pnlBar",
     "pnlBarFill",

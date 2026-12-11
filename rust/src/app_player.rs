@@ -1049,6 +1049,7 @@ fn open_side(ui: &mut Ui, which: &str) {
     if let Some(frm) = FrmPlayer::components(ui) {
         frm.lyTrSearch.set_visible(ui, which == "transcript");
     }
+    sync_tr_copy(ui);
     ui.layout();
     stage_resized(ui);
 }
@@ -1365,6 +1366,7 @@ pub fn on_transcript(t: &Transcript) {
         if with(|st| st.side == "transcript") {
             render_turns(ui);
         }
+        sync_tr_copy(ui);
         if notify {
             notify_no_captions();
         }
@@ -1372,6 +1374,64 @@ pub fn on_transcript(t: &Transcript) {
         sync_cc(ui);
         sync_caption(ui);
     });
+}
+
+/// O botão de copiar a transcrição: só na lateral da transcrição e com fala para copiar.
+fn sync_tr_copy(ui: &mut Ui) {
+    let show = with(|st| st.side == "transcript" && st.transcript.as_ref().is_some_and(|t| !t.turns.is_empty()));
+    if let Some(frm) = FrmPlayer::components(ui) {
+        frm.btnTrCopy.set_visible(ui, show);
+    }
+}
+
+/// O menu do botão de copiar: texto puro ou JSON.
+pub fn tr_copy_menu(ui: &mut Ui, button: ComponentId) {
+    let Some(frm) = FrmPlayer::components(ui) else { return };
+    let menu = frm.pmTrCopy.id;
+    if let Some(cb) = ui.control_mut(button) {
+        cb.set_popup_menu(Some(menu));
+    }
+    let r = ui.absolute_rect(button).unwrap_or_default();
+    ui.open_popup_menu(button, PointF::new(r.x, r.y + r.height));
+}
+
+/// Copia a transcrição inteira (sem o filtro da busca) para a área de transferência.
+pub fn tr_copy(ui: &mut Ui, json: bool) {
+    let Some(t) = with(|st| st.transcript.clone()) else { return };
+    if t.turns.is_empty() {
+        return;
+    }
+    let text = if json { transcript_json(&t) } else { transcript_text(&t) };
+    aylis::core::clipboard::set_text(ui, &text);
+    let what = if json { lang::tr("A transcrição foi copiada em JSON.") } else { lang::tr("A transcrição foi copiada como texto.") };
+    crate::app_view::show_toast(&lang::tr("Transcrição copiada"), &what, false, 0);
+}
+
+/// Uma fala por parágrafo: `[00:12] Falante 1: texto`.
+fn transcript_text(t: &Transcript) -> String {
+    t.turns
+        .iter()
+        .map(|tr| format!("[{}] {}: {}", fmt_time(tr.start.floor()), speaker_label(t, &tr.speaker), tr.text.trim()))
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+/// As falas com o nome do falante já resolvido e os tempos em segundos.
+fn transcript_json(t: &Transcript) -> String {
+    let turns: Vec<serde_json::Value> = t
+        .turns
+        .iter()
+        .map(|tr| {
+            serde_json::json!({
+                "speaker": speaker_label(t, &tr.speaker),
+                "speakerId": tr.speaker,
+                "start": tr.start,
+                "end": tr.end,
+                "text": tr.text.trim(),
+            })
+        })
+        .collect();
+    serde_json::to_string_pretty(&serde_json::json!({ "turns": turns })).unwrap_or_default()
 }
 
 /// "SPEAKER_00" vira "Falante 1"; o nome dado pelo usuário vence.
@@ -1879,6 +1939,24 @@ mod tests {
             })
             .collect();
         Transcript { id: "v.mp4".into(), transcribed: true, turns, ..Default::default() }
+    }
+
+    /// A cópia sai com todas as falas, o nome dado ao falante e os tempos.
+    #[test]
+    fn copia_da_transcricao_em_texto_e_json() {
+        let mut t = sample_transcript(3);
+        t.speakers.insert("SPEAKER_01".into(), "Ana".into());
+        let txt = transcript_text(&t);
+        let lines: Vec<&str> = txt.split("\n\n").collect();
+        assert_eq!(lines.len(), 3);
+        assert!(lines[1].starts_with("[00:04] Ana: uma fala"), "{}", lines[1]);
+        let v: serde_json::Value = serde_json::from_str(&transcript_json(&t)).unwrap();
+        let turns = v["turns"].as_array().unwrap();
+        assert_eq!(turns.len(), 3);
+        assert_eq!(turns[1]["speaker"], "Ana");
+        assert_eq!(turns[1]["speakerId"], "SPEAKER_01");
+        assert_eq!(turns[2]["start"], 8.0);
+        assert_eq!(turns[2]["end"], 11.5);
     }
 
     /// Um vídeo com tudo o que o painel de informações mostra: um vídeo, duas regiões e duas

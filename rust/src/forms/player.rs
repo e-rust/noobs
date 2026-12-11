@@ -14,6 +14,17 @@ impl FrmPlayer {
         crate::app_player::close_side(ui);
     }
 
+    /// O botão de copiar a transcrição abre o menu (texto ou JSON).
+    pub fn player_tr_copy_menu(&mut self, ui: &mut Ui, sender: ComponentId, _args: &EventArgs) {
+        crate::app_player::tr_copy_menu(ui, sender);
+    }
+
+    /// Um item do menu de copiar a transcrição.
+    pub fn player_tr_copy(&mut self, ui: &mut Ui, sender: ComponentId, _args: &EventArgs) {
+        let json = sender == self.miTrCopyJson.id;
+        crate::app_player::tr_copy(ui, json);
+    }
+
     pub fn player_tr_search(&mut self, ui: &mut Ui, sender: ComponentId, args: &EventArgs) {
         let _ = (&sender, &args);
         let text = self.edTrSearch.text(ui);

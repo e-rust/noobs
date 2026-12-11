@@ -392,7 +392,9 @@ fn dispatch_inner(raw: &str) {
         "set_check_updates" => settings::handle_set_check_updates(bool_field(&msg, "enabled", false)),
         "toggle_fullscreen" => ui::toggle_fullscreen(),
         "set_window_title" => shell::handle_set_window_title(str_field(&msg, "title")),
-        "set_autostart" => shell::handle_set_autostart(bool_field(&msg, "enabled", false)),
+        "set_autostart" => {
+            shell::handle_set_autostart(bool_field(&msg, "enabled", false));
+        }
         "set_run_as_admin" => shell::handle_set_run_as_admin(bool_field(&msg, "enabled", false)),
         "set_close_to_tray" => shell::handle_set_close_to_tray(bool_field(&msg, "enabled", false)),
         "set_minimize_on_record" => shell::handle_set_config_bool("minimizeOnRecord", bool_field(&msg, "enabled", false)),

@@ -5,7 +5,7 @@
     "name": "fraHotkeyCard",
     "caption": "Configurações: cartão de atalho (modo, teclas e as opções do modo)",
     "width": 760,
-    "height": 397,
+    "height": 439,
     "align": "top",
     "auto_size": true,
     "fill": "transparent",
@@ -13,7 +13,7 @@
       {
         "class": "Panel",
         "name": "pnlCard",
-        "height": 397,
+        "height": 439,
         "align": "top",
         "padding": [12, 10],
         "auto_size": true,
@@ -202,6 +202,38 @@
                 "class": "ComboBox",
                 "name": "cmbShotTarget",
                 "arrow": "triangle",
+                "width": 280,
+                "align": "left"
+              }
+            ]
+          },
+          {
+            "class": "Layout",
+            "name": "lyShotTool",
+            "left": 8,
+            "top": 8,
+            "height": 32,
+            "align": "top",
+            "margins": [0, 10, 0, 0],
+            "visible": false,
+            "children": [
+              {
+                "class": "Label",
+                "name": "lblShotTool",
+                "text": "Ferramenta ao abrir",
+                "left": 8,
+                "top": 8,
+                "width": 140,
+                "align": "left",
+                "margins": [0, 0, 10, 0],
+                "style": "s_name2"
+              },
+              {
+                "class": "ComboBox",
+                "name": "cmbShotTool",
+                "arrow": "triangle",
+                "left": 8,
+                "top": 8,
                 "width": 280,
                 "align": "left"
               }

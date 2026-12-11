@@ -4,7 +4,7 @@
 //!
 //! Tudo na main thread.
 
-use crate::{autostart, config, engine, log, tray, ui};
+use crate::{autostart, config, engine, lang, log, tray, ui};
 
 use super::recording;
 
@@ -97,8 +97,16 @@ pub fn handle_set_hibernate(enable: bool) {
 // ---------------------------------------------------------------------------
 
 /// O registro guarda só o marcador `/autostart`; o comportamento vem do config.
-pub fn handle_set_autostart(enable: bool) {
-    autostart::set_autostart(enable);
+/// `false`: não deu; o motivo já foi mostrado ao usuário.
+pub fn handle_set_autostart(enable: bool) -> bool {
+    match autostart::set_autostart(enable) {
+        Ok(()) => true,
+        Err(why) => {
+            let what = if enable { lang::tr("Não foi possível fazer o NoOBS iniciar com o Windows.") } else { lang::tr("Não foi possível tirar o NoOBS do início do Windows.") };
+            crate::bridge::post_error(format!("{what} {why}"));
+            false
+        }
+    }
 }
 
 /// Vale no próximo início: elevar ESTE processo exigiria reabrir no meio de

@@ -66,6 +66,21 @@
                         "align": "client",
                         "margins": [14, 0, 0, 0],
                         "style": "pl_side_title"
+                      },
+                      {
+                        "class": "Button",
+                        "name": "btnTrCopy",
+                        "icon": "fluent:copy",
+                        "icon_size": 15,
+                        "left": 8,
+                        "top": 8,
+                        "width": 24,
+                        "align": "right",
+                        "margins": [0, 10, 4, 10],
+                        "visible": false,
+                        "style": "pl_side_x",
+                        "hint": "Copiar a transcrição",
+                        "on_click": "player_tr_copy_menu"
                       }
                     ]
                   },
@@ -720,6 +735,24 @@
         "class": "FrameTimer",
         "name": "tmrFlash",
         "on_frame": "player_flash_frame"
+      },
+      {
+        "class": "PopupMenu",
+        "name": "pmTrCopy",
+        "children": [
+          {
+            "class": "MenuItem",
+            "name": "miTrCopyText",
+            "text": "Copiar texto",
+            "on_click": "player_tr_copy"
+          },
+          {
+            "class": "MenuItem",
+            "name": "miTrCopyJson",
+            "text": "Copiar JSON",
+            "on_click": "player_tr_copy"
+          }
+        ]
       }
     ]
   }

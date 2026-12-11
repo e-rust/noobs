@@ -149,11 +149,18 @@ pub struct Item {
     pub last_area: bool,
     /// `screenshot`: salvo, o print abre no visualizador do NoOBS.
     pub open_viewer: bool,
+    /// `screenshot` com a seleção na hora: a ferramenta com que o editor abre (uma de
+    /// [`SHOT_TOOLS`]); vazio = a última usada.
+    pub start_tool: String,
 }
+
+/// As ferramentas com que o editor do print pode abrir, na ordem do combo do cartão: a
+/// última usada (vazio), nenhuma (mover a área) e as da barra do editor.
+pub const SHOT_TOOLS: [&str; 9] = ["", "none", "pen", "line", "arrow", "rect", "marker", "text", "pointer"];
 
 impl Item {
     pub fn new(mode: Mode, hotkey: &str) -> Item {
-        Item { mode, hotkey: normalize(hotkey), title: String::new(), app_audio: false, area: None, timelapse: false, delay_sec: 0, target: ShotTarget::default(), last_area: false, open_viewer: false }
+        Item { mode, hotkey: normalize(hotkey), title: String::new(), app_audio: false, area: None, timelapse: false, delay_sec: 0, target: ShotTarget::default(), last_area: false, open_viewer: false, start_tool: String::new() }
     }
 }
 
@@ -209,6 +216,8 @@ pub fn item_from_json(v: &Value) -> Option<Item> {
         delay_sec: if mode.records() { delay } else { 0 },
         last_area: mode == Mode::Screenshot && target == ShotTarget::Select && v.get("lastArea").and_then(Value::as_bool).unwrap_or(false),
         open_viewer: mode == Mode::Screenshot && v.get("openViewer").and_then(Value::as_bool).unwrap_or(false),
+        // Uma ferramenta que esta versão não conhece volta à última usada.
+        start_tool: if mode == Mode::Screenshot && target == ShotTarget::Select { Some(s("startTool")).filter(|t| SHOT_TOOLS.contains(&t.as_str())).unwrap_or_default() } else { String::new() },
         target,
     })
 }
@@ -234,6 +243,7 @@ pub fn item_to_json(it: &Item) -> Value {
             }
             if it.target == ShotTarget::Select {
                 m.insert("lastArea".into(), json!(it.last_area));
+                m.insert("startTool".into(), json!(it.start_tool));
             }
             m.insert("openViewer".into(), json!(it.open_viewer));
         }
@@ -460,6 +470,23 @@ mod tests {
         assert!(!l[3].open_viewer, "só no print");
         assert_eq!(list_from_json(&list_to_json(&l)), l);
         assert!(item_to_json(&l[3]).get("openViewer").is_none());
+    }
+
+    /// "Ferramenta ao abrir": só com a seleção na hora; sem a chave ou com uma desconhecida,
+    /// a última usada (vazio).
+    #[test]
+    fn print_abre_com_a_ferramenta_escolhida() {
+        let l = list_from_json(&json!([
+            { "mode": "screenshot", "hotkey": "F8", "startTool": "marker" },
+            { "mode": "screenshot", "hotkey": "F9", "startTool": "none" },
+            { "mode": "screenshot", "hotkey": "F10", "startTool": "laser" },
+            { "mode": "screenshot", "hotkey": "F11" },
+            { "mode": "screenshot", "hotkey": "F12", "target": "monitor", "startTool": "pen" }
+        ]));
+        let tools: Vec<&str> = l.iter().map(|it| it.start_tool.as_str()).collect();
+        assert_eq!(tools, ["marker", "none", "", "", ""]);
+        assert_eq!(list_from_json(&list_to_json(&l)), l);
+        assert!(item_to_json(&l[4]).get("startTool").is_none(), "sem o editor, não grava");
     }
 
     #[test]

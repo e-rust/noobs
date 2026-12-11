@@ -12,6 +12,7 @@ pub struct FrmPlayer {
     pub recSideHeadLine: Rectangle,
     pub btnSideClose: Button,
     pub lblSideTitle: Label,
+    pub btnTrCopy: Button,
     pub lyTrSearch: Layout,
     pub recTrSearchLine: Rectangle,
     pub edTrSearch: Edit,
@@ -76,6 +77,9 @@ pub struct FrmPlayer {
     pub btnSpeed16: Button,
     pub btnSpeed32: Button,
     pub tmrFlash: FrameTimer,
+    pub pmTrCopy: PopupMenu,
+    pub miTrCopyText: MenuItem,
+    pub miTrCopyJson: MenuItem,
     pub data: super::player::Data,
 }
 
@@ -92,6 +96,7 @@ pub struct FrmPlayerComponents {
     pub recSideHeadLine: Rectangle,
     pub btnSideClose: Button,
     pub lblSideTitle: Label,
+    pub btnTrCopy: Button,
     pub lyTrSearch: Layout,
     pub recTrSearchLine: Rectangle,
     pub edTrSearch: Edit,
@@ -156,6 +161,9 @@ pub struct FrmPlayerComponents {
     pub btnSpeed16: Button,
     pub btnSpeed32: Button,
     pub tmrFlash: FrameTimer,
+    pub pmTrCopy: PopupMenu,
+    pub miTrCopyText: MenuItem,
+    pub miTrCopyJson: MenuItem,
 }
 
 impl std::ops::Deref for FrmPlayer {
@@ -181,6 +189,7 @@ impl FrmPlayer {
             recSideHeadLine: Rectangle { id: handles::resolve(ui, root, "recSideHeadLine", "Rectangle", &mut problems) },
             btnSideClose: Button { id: handles::resolve(ui, root, "btnSideClose", "Button", &mut problems) },
             lblSideTitle: Label { id: handles::resolve(ui, root, "lblSideTitle", "Label", &mut problems) },
+            btnTrCopy: Button { id: handles::resolve(ui, root, "btnTrCopy", "Button", &mut problems) },
             lyTrSearch: Layout { id: handles::resolve(ui, root, "lyTrSearch", "Layout", &mut problems) },
             recTrSearchLine: Rectangle { id: handles::resolve(ui, root, "recTrSearchLine", "Rectangle", &mut problems) },
             edTrSearch: Edit { id: handles::resolve(ui, root, "edTrSearch", "Edit", &mut problems) },
@@ -245,6 +254,9 @@ impl FrmPlayer {
             btnSpeed16: Button { id: handles::resolve(ui, root, "btnSpeed16", "Button", &mut problems) },
             btnSpeed32: Button { id: handles::resolve(ui, root, "btnSpeed32", "Button", &mut problems) },
             tmrFlash: FrameTimer { id: handles::resolve(ui, root, "tmrFlash", "FrameTimer", &mut problems) },
+            pmTrCopy: PopupMenu { id: handles::resolve(ui, root, "pmTrCopy", "PopupMenu", &mut problems) },
+            miTrCopyText: MenuItem { id: handles::resolve(ui, root, "miTrCopyText", "MenuItem", &mut problems) },
+            miTrCopyJson: MenuItem { id: handles::resolve(ui, root, "miTrCopyJson", "MenuItem", &mut problems) },
             data: Default::default(),
         };
         if !problems.is_empty() {
@@ -260,6 +272,7 @@ impl FrmPlayer {
             recSideHeadLine: instance.recSideHeadLine,
             btnSideClose: instance.btnSideClose,
             lblSideTitle: instance.lblSideTitle,
+            btnTrCopy: instance.btnTrCopy,
             lyTrSearch: instance.lyTrSearch,
             recTrSearchLine: instance.recTrSearchLine,
             edTrSearch: instance.edTrSearch,
@@ -324,6 +337,9 @@ impl FrmPlayer {
             btnSpeed16: instance.btnSpeed16,
             btnSpeed32: instance.btnSpeed32,
             tmrFlash: instance.tmrFlash,
+            pmTrCopy: instance.pmTrCopy,
+            miTrCopyText: instance.miTrCopyText,
+            miTrCopyJson: instance.miTrCopyJson,
         }));
         Ok(Box::new(instance))
     }
@@ -395,6 +411,7 @@ impl FrmPlayer {
     pub fn find_button(&self, name: &str) -> Option<Button> {
         match name {
             "btnSideClose" => Some(self.btnSideClose),
+            "btnTrCopy" => Some(self.btnTrCopy),
             "btnPlayerClose" => Some(self.btnPlayerClose),
             "btnPlay" => Some(self.btnPlay),
             "btnClockIcon" => Some(self.btnClockIcon),
@@ -524,6 +541,20 @@ impl FrmPlayer {
         self.find_layout(ui.name(sender)?)
     }
 
+    /// O MenuItem deste form com o nome (`None` se não há um MenuItem com ele).
+    pub fn find_menu_item(&self, name: &str) -> Option<MenuItem> {
+        match name {
+            "miTrCopyText" => Some(self.miTrCopyText),
+            "miTrCopyJson" => Some(self.miTrCopyJson),
+            _ => None,
+        }
+    }
+
+    /// O MenuItem que disparou o evento (`None` se o `sender` não é um MenuItem deste form).
+    pub fn sender_as_menu_item(&self, ui: &Ui, sender: ComponentId) -> Option<MenuItem> {
+        self.find_menu_item(ui.name(sender)?)
+    }
+
     /// O Panel deste form com o nome (`None` se não há um Panel com ele).
     pub fn find_panel(&self, name: &str) -> Option<Panel> {
         match name {
@@ -546,6 +577,19 @@ impl FrmPlayer {
     /// O Panel que disparou o evento (`None` se o `sender` não é um Panel deste form).
     pub fn sender_as_panel(&self, ui: &Ui, sender: ComponentId) -> Option<Panel> {
         self.find_panel(ui.name(sender)?)
+    }
+
+    /// O PopupMenu deste form com o nome (`None` se não há um PopupMenu com ele).
+    pub fn find_popup_menu(&self, name: &str) -> Option<PopupMenu> {
+        match name {
+            "pmTrCopy" => Some(self.pmTrCopy),
+            _ => None,
+        }
+    }
+
+    /// O PopupMenu que disparou o evento (`None` se o `sender` não é um PopupMenu deste form).
+    pub fn sender_as_popup_menu(&self, ui: &Ui, sender: ComponentId) -> Option<PopupMenu> {
+        self.find_popup_menu(ui.name(sender)?)
     }
 
     /// O Rectangle deste form com o nome (`None` se não há um Rectangle com ele).

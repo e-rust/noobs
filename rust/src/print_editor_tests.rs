@@ -688,6 +688,40 @@ fn lembra_ferramenta_e_cor() {
     assert_eq!(with(|s| (s.tool, s.color, s.font_size, s.width, s.items.len())), (Some(Tool::Text), an::PALETTE[1], an::SIZE_DEFAULT - 4.0, an::WIDTH_DEFAULT, 0));
 }
 
+/// A ferramenta do atalho: o editor abre com ela (ou sem nenhuma) e, sem trocar, a última
+/// usada continua a do config; trocando, a nova vira a última usada.
+#[test]
+fn abre_com_a_ferramenta_do_atalho() {
+    let _t = crate::testkit::begin();
+    config::set_config_str("shotTool", "rect");
+    assert_eq!(start_tool_of("marker"), Some(Some(Tool::Marker)));
+    assert_eq!(start_tool_of("none"), Some(None));
+    assert_eq!(start_tool_of(""), None);
+    assert_eq!(start_tool_of("laser"), None, "desconhecida: a última usada");
+
+    let open_with = |key: &str| {
+        let tool = start_tool_of(key);
+        with(|s| {
+            *s = State::default();
+            s.start_tool = tool;
+            reset(s);
+            s.tool
+        })
+    };
+    assert_eq!(open_with("pen"), Some(Tool::Pen));
+    with(|s| save_prefs(s));
+    assert_eq!(config::get_config_str("shotTool", ""), "rect", "sem trocar, a última usada fica");
+    assert_eq!(open_with("none"), None, "nenhuma: só mover a área");
+    assert_eq!(open_with(""), Some(Tool::Rect), "a última usada");
+
+    open_with("pen");
+    with(|s| {
+        s.tool = Some(Tool::Text);
+        save_prefs(s);
+    });
+    assert_eq!(config::get_config_str("shotTool", ""), "text", "trocou: vira a última usada");
+}
+
 /// Mover: a área inteira anda e não sai do form. Alça: os lados puxados andam, sem passar do
 /// oposto (fica com o mínimo) nem sair do form.
 #[test]

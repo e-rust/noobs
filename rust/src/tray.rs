@@ -251,7 +251,10 @@ pub fn handle_command(id: i32) {
                 f(id);
             }
         }
-        ID_TRAY_AUTOSTART => autostart::set_autostart(!autostart::is_autostart_enabled()),
+        // Sem dar, o motivo aparece na interface.
+        ID_TRAY_AUTOSTART => {
+            crate::bridge::shell::handle_set_autostart(!autostart::is_autostart_enabled());
+        }
         ID_TRAY_TOGGLE_RECORD => {
             if let Some(f) = cb.on_toggle_record {
                 f();

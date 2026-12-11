@@ -299,7 +299,7 @@ fn take_screenshot(it: &Item) {
     // "Abrir com a última área": a do último print, se ainda cabe nas telas de agora.
     let preset = if it.last_area { hotkeys::last_shot_area().and_then(area::clamp_to_screen) } else { None };
     SHOT_OPEN.with(|o| o.set(it.open_viewer));
-    if !print_editor::start(on_shot_done, frozen.rgba, w, h, preset) {
+    if !print_editor::start(on_shot_done, frozen.rgba, w, h, preset, &it.start_tool) {
         log!("Atalhos: o editor do print nao abriu.");
     }
 }

@@ -32,7 +32,7 @@ fn instalacao_nova_tem_gravar_salvar_trecho_e_print() {
         json!([
             { "mode": "record", "hotkey": "Pause/Break", "delaySec": 0 },
             { "mode": "replay", "hotkey": "Ctrl+Shift+Pause/Break" },
-            { "mode": "screenshot", "hotkey": "PrintScreen", "target": "select", "lastArea": false, "openViewer": false }
+            { "mode": "screenshot", "hotkey": "PrintScreen", "target": "select", "lastArea": false, "startTool": "", "openViewer": false }
         ])
     );
     assert_eq!(st["delayMax"], 60);

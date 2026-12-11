@@ -376,6 +376,11 @@ struct State {
     /// Mexendo na área: o que, onde o mouse apertou e a área nesse instante.
     adjust: Option<(Grab, PointF, RectF)>,
     tool: Option<Tool>,
+    /// A ferramenta que o atalho pediu para este print (`Some(None)`: nenhuma); `None` = a
+    /// última usada. Vale só na abertura.
+    start_tool: Option<Option<Tool>>,
+    /// A ferramenta com que o editor abriu: sem trocar, a "última usada" do config fica.
+    tool_at_open: Option<Tool>,
     color: u32,
     width: f32,
     font_size: f32,
@@ -477,14 +482,15 @@ pub fn test_cancel() -> bool {
 /// instante do atalho). `false`: já há um aberto, ou a imagem não é do tamanho da tela (um
 /// monitor entrou ou saiu no meio). O form nasce na fila da interface. Com `preset` (a
 /// área do último print, em coordenadas de tela), o editor já abre com ela escolhida.
-pub fn start(on_shot: OnShot, rgba: Vec<u8>, w: i32, h: i32, preset: Option<AreaRect>) -> bool {
+pub fn start(on_shot: OnShot, rgba: Vec<u8>, w: i32, h: i32, preset: Option<AreaRect>, tool: &str) -> bool {
     if is_active() || crate::area_select::is_active() {
         return false;
     }
+    let tool = start_tool_of(tool);
     #[cfg(test)]
     {
         crate::testkit::record_effect("area_select:print".to_string());
-        let _ = (rgba, w, h, preset);
+        let _ = (rgba, w, h, preset, tool);
         TEST_SHOT.with(|p| p.set(Some(on_shot)));
         return true;
     }
@@ -501,6 +507,7 @@ pub fn start(on_shot: OnShot, rgba: Vec<u8>, w: i32, h: i32, preset: Option<Area
             s.open = true;
             s.on_shot = Some(on_shot);
             s.windows = windows;
+            s.start_tool = tool;
         });
         crate::app_view::with_ui(move |ui| {
             if let Err(e) = open(ui, rgba, w, h, (screen.x, screen.y), system_scale(), preset) {
@@ -704,8 +711,18 @@ fn open(ui: &mut Ui, rgba: Vec<u8>, w: i32, h: i32, origin: (i32, i32), k: f32, 
     Ok(form)
 }
 
+/// A ferramenta do atalho (uma de [`crate::hotkeys::SHOT_TOOLS`]): `None` = a última usada,
+/// `Some(None)` = nenhuma (mover a área).
+fn start_tool_of(key: &str) -> Option<Option<Tool>> {
+    match key {
+        "" => None,
+        "none" => Some(None),
+        key => TOOLS.into_iter().find(|t| t.key() == key).map(Some),
+    }
+}
+
 /// Começo de um print: sem área nem marcas; a ferramenta, a cor e os tamanhos do último (os
-/// do config: o outro editor pode ter mudado).
+/// do config: o outro editor pode ter mudado), ou a ferramenta que o atalho pediu.
 fn reset(s: &mut State) {
     s.edit = None;
     s.anchor = None;
@@ -733,6 +750,10 @@ fn reset(s: &mut State) {
     s.pointer_at = None;
     pt::reload_own();
     load_prefs(s);
+    if let Some(tool) = s.start_tool.take() {
+        s.tool = tool;
+    }
+    s.tool_at_open = s.tool;
 }
 
 /// As escolhas do editor (a ferramenta, a cor, a espessura, o tamanho e o estilo do texto)
@@ -759,6 +780,8 @@ fn save_prefs(s: &State) {
     if !s.prefs {
         return;
     }
+    // A ferramenta só vira a "última usada" se foi trocada: a que o atalho escolheu, sem
+    // trocar, não muda a dos outros atalhos.
     let tool = s.tool.map_or("none", Tool::key);
     for (key, value) in [
         ("shotWidth", s.width.to_string()),
@@ -769,6 +792,9 @@ fn save_prefs(s: &State) {
         ("shotPointerSize", s.pointer_size.to_string()),
         ("shotPointerAngle", s.pointer_angle.to_string()),
     ] {
+        if key == "shotTool" && s.tool == s.tool_at_open {
+            continue;
+        }
         if config::get_config_str(key, "") != value {
             config::set_config_str(key, &value);
         }
