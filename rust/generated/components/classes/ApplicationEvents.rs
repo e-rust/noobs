@@ -55,12 +55,6 @@ impl ApplicationEvents {
     pub fn set_on_terminate(self, ui: &mut Ui, value: impl Into<String>) {
         handles::write(ui, self.id, "on_terminate", Into::<String>::into(value))
     }
-    pub fn on_second_instance(self, ui: &Ui) -> String {
-        handles::text(ui, handles::read(ui, self.id, "on_second_instance"))
-    }
-    pub fn set_on_second_instance(self, ui: &mut Ui, value: impl Into<String>) {
-        handles::write(ui, self.id, "on_second_instance", Into::<String>::into(value))
-    }
     pub fn on_notification(self, ui: &Ui) -> String {
         handles::text(ui, handles::read(ui, self.id, "on_notification"))
     }

@@ -91,6 +91,42 @@ impl ComboBox {
     pub fn set_clear_button(self, ui: &mut Ui, value: bool) {
         handles::write(ui, self.id, "clear_button", value)
     }
+    pub fn search(self, ui: &Ui) -> aylis::prelude::ComboSearch {
+        handles::read_enum::<aylis::prelude::ComboSearch>(ui, self.id, "search")
+    }
+    pub fn set_search(self, ui: &mut Ui, value: aylis::prelude::ComboSearch) {
+        handles::write(ui, self.id, "search", PropValue::enum_value(value))
+    }
+    pub fn search_threshold(self, ui: &Ui) -> i64 {
+        handles::read(ui, self.id, "search_threshold").and_then(|v| v.to_i64().ok()).unwrap_or_default()
+    }
+    pub fn set_search_threshold(self, ui: &mut Ui, value: i64) {
+        handles::write(ui, self.id, "search_threshold", value)
+    }
+    pub fn search_placeholder(self, ui: &Ui) -> String {
+        handles::text(ui, handles::read(ui, self.id, "search_placeholder"))
+    }
+    pub fn set_search_placeholder(self, ui: &mut Ui, value: impl Into<String>) {
+        handles::write(ui, self.id, "search_placeholder", Into::<String>::into(value))
+    }
+    pub fn free_text(self, ui: &Ui) -> bool {
+        handles::read(ui, self.id, "free_text").and_then(|v| v.to_bool().ok()).unwrap_or_default()
+    }
+    pub fn set_free_text(self, ui: &mut Ui, value: bool) {
+        handles::write(ui, self.id, "free_text", value)
+    }
+    pub fn placeholder(self, ui: &Ui) -> String {
+        handles::text(ui, handles::read(ui, self.id, "placeholder"))
+    }
+    pub fn set_placeholder(self, ui: &mut Ui, value: impl Into<String>) {
+        handles::write(ui, self.id, "placeholder", Into::<String>::into(value))
+    }
+    pub fn max_length(self, ui: &Ui) -> i64 {
+        handles::read(ui, self.id, "max_length").and_then(|v| v.to_i64().ok()).unwrap_or_default()
+    }
+    pub fn set_max_length(self, ui: &mut Ui, value: i64) {
+        handles::write(ui, self.id, "max_length", value)
+    }
     pub fn on_change(self, ui: &Ui) -> String {
         handles::text(ui, handles::read(ui, self.id, "on_change"))
     }
@@ -216,6 +252,12 @@ impl ComboBox {
     }
     pub fn set_accepts_drops(self, ui: &mut Ui, value: bool) {
         handles::write(ui, self.id, "accepts_drops", value)
+    }
+    pub fn drop_outline(self, ui: &Ui) -> bool {
+        handles::read(ui, self.id, "drop_outline").and_then(|v| v.to_bool().ok()).unwrap_or_default()
+    }
+    pub fn set_drop_outline(self, ui: &mut Ui, value: bool) {
+        handles::write(ui, self.id, "drop_outline", value)
     }
     pub fn accepts_files(self, ui: &Ui) -> bool {
         handles::read(ui, self.id, "accepts_files").and_then(|v| v.to_bool().ok()).unwrap_or_default()

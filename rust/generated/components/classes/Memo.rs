@@ -205,6 +205,12 @@ impl Memo {
     pub fn set_language(self, ui: &mut Ui, value: impl Into<String>) {
         handles::write(ui, self.id, "language", Into::<String>::into(value))
     }
+    pub fn spell_provider(self, ui: &Ui) -> Option<ComponentId> {
+        handles::read_ref(ui, self.id, "spell_provider")
+    }
+    pub fn set_spell_provider(self, ui: &mut Ui, value: impl Into<handles::Ref>) {
+        handles::write(ui, self.id, "spell_provider", Into::<handles::Ref>::into(value))
+    }
     pub fn keyboard_suggestions(self, ui: &Ui) -> bool {
         handles::read(ui, self.id, "keyboard_suggestions").and_then(|v| v.to_bool().ok()).unwrap_or_default()
     }
@@ -276,6 +282,12 @@ impl Memo {
     }
     pub fn set_on_bookmarks_change(self, ui: &mut Ui, value: impl Into<String>) {
         handles::write(ui, self.id, "on_bookmarks_change", Into::<String>::into(value))
+    }
+    pub fn on_line_marks_change(self, ui: &Ui) -> String {
+        handles::text(ui, handles::read(ui, self.id, "on_line_marks_change"))
+    }
+    pub fn set_on_line_marks_change(self, ui: &mut Ui, value: impl Into<String>) {
+        handles::write(ui, self.id, "on_line_marks_change", Into::<String>::into(value))
     }
     pub fn on_suggest(self, ui: &Ui) -> String {
         handles::text(ui, handles::read(ui, self.id, "on_suggest"))
@@ -435,6 +447,12 @@ impl Memo {
     }
     pub fn set_accepts_drops(self, ui: &mut Ui, value: bool) {
         handles::write(ui, self.id, "accepts_drops", value)
+    }
+    pub fn drop_outline(self, ui: &Ui) -> bool {
+        handles::read(ui, self.id, "drop_outline").and_then(|v| v.to_bool().ok()).unwrap_or_default()
+    }
+    pub fn set_drop_outline(self, ui: &mut Ui, value: bool) {
+        handles::write(ui, self.id, "drop_outline", value)
     }
     pub fn accepts_files(self, ui: &Ui) -> bool {
         handles::read(ui, self.id, "accepts_files").and_then(|v| v.to_bool().ok()).unwrap_or_default()
@@ -889,6 +907,9 @@ impl Memo {
     pub fn paste(self, ui: &mut Ui) -> Result<(), String> {
         handles::try_call(ui, self.id, "paste", &[]).map(|_| ())
     }
+    pub fn insert_text(self, ui: &mut Ui, text: &str) -> Result<(), String> {
+        handles::try_call(ui, self.id, "insert_text", &[PropValue::String(text.to_string())]).map(|_| ())
+    }
     pub fn show_suggestions(self, ui: &mut Ui, items: Vec<Suggestion>, start: i64) -> Result<(), String> {
         handles::try_call(ui, self.id, "show_suggestions", &[PropValue::String(Suggestion::list_text(&items)), start.into()]).map(|_| ())
     }
@@ -901,6 +922,50 @@ impl Memo {
     pub fn highlights(self, ui: &mut Ui) -> Result<Vec<TextRange>, String> {
         let v = handles::try_call(ui, self.id, "highlights", &[])?;
         Ok(v.to_str().ok().and_then(|t| aylis::json::serde_json::from_str::<aylis::json::serde_json::Value>(t).ok()).and_then(|j| j.as_array().map(|a| a.iter().map(TextRange::from_json).collect())).unwrap_or_default())
+    }
+    pub fn undo(self, ui: &mut Ui) -> Result<bool, String> {
+        let v = handles::try_call(ui, self.id, "undo", &[])?;
+        Ok(v.to_bool().unwrap_or_default())
+    }
+    pub fn redo(self, ui: &mut Ui) -> Result<bool, String> {
+        let v = handles::try_call(ui, self.id, "redo", &[])?;
+        Ok(v.to_bool().unwrap_or_default())
+    }
+    pub fn can_undo(self, ui: &mut Ui) -> Result<bool, String> {
+        let v = handles::try_call(ui, self.id, "can_undo", &[])?;
+        Ok(v.to_bool().unwrap_or_default())
+    }
+    pub fn can_redo(self, ui: &mut Ui) -> Result<bool, String> {
+        let v = handles::try_call(ui, self.id, "can_redo", &[])?;
+        Ok(v.to_bool().unwrap_or_default())
+    }
+    pub fn clear_undo(self, ui: &mut Ui) -> Result<(), String> {
+        handles::try_call(ui, self.id, "clear_undo", &[]).map(|_| ())
+    }
+    pub fn select_all(self, ui: &mut Ui) -> Result<(), String> {
+        handles::try_call(ui, self.id, "select_all", &[]).map(|_| ())
+    }
+    pub fn select(self, ui: &mut Ui, start: i64, end: i64) -> Result<(), String> {
+        handles::try_call(ui, self.id, "select", &[start.into(), end.into()]).map(|_| ())
+    }
+    pub fn add_line(self, ui: &mut Ui, line: &str) -> Result<(), String> {
+        handles::try_call(ui, self.id, "add_line", &[PropValue::String(line.to_string())]).map(|_| ())
+    }
+    pub fn line_count(self, ui: &mut Ui) -> Result<i64, String> {
+        let v = handles::try_call(ui, self.id, "line_count", &[])?;
+        Ok(v.to_i64().unwrap_or_default())
+    }
+    pub fn line_text(self, ui: &mut Ui, line: i64) -> Result<String, String> {
+        let v = handles::try_call(ui, self.id, "line_text", &[line.into()])?;
+        Ok(handles::text(ui, Some(v)))
+    }
+    pub fn find(self, ui: &mut Ui, query: &str, match_case: bool, whole_word: bool, forward: bool) -> Result<bool, String> {
+        let v = handles::try_call(ui, self.id, "find", &[PropValue::String(query.to_string()), match_case.into(), whole_word.into(), forward.into()])?;
+        Ok(v.to_bool().unwrap_or_default())
+    }
+    pub fn replace_all(self, ui: &mut Ui, query: &str, replacement: &str, match_case: bool, whole_word: bool) -> Result<i64, String> {
+        let v = handles::try_call(ui, self.id, "replace_all", &[PropValue::String(query.to_string()), PropValue::String(replacement.to_string()), match_case.into(), whole_word.into()])?;
+        Ok(v.to_i64().unwrap_or_default())
     }
     pub fn set_focus(self, ui: &mut Ui) -> bool {
         ui.set_focus(self.id)

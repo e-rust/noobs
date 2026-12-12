@@ -241,6 +241,12 @@ impl MediaCard {
     pub fn set_accepts_drops(self, ui: &mut Ui, value: bool) {
         handles::write(ui, self.id, "accepts_drops", value)
     }
+    pub fn drop_outline(self, ui: &Ui) -> bool {
+        handles::read(ui, self.id, "drop_outline").and_then(|v| v.to_bool().ok()).unwrap_or_default()
+    }
+    pub fn set_drop_outline(self, ui: &mut Ui, value: bool) {
+        handles::write(ui, self.id, "drop_outline", value)
+    }
     pub fn accepts_files(self, ui: &Ui) -> bool {
         handles::read(ui, self.id, "accepts_files").and_then(|v| v.to_bool().ok()).unwrap_or_default()
     }
@@ -681,6 +687,18 @@ impl MediaCard {
     }
     pub fn rename(self, ui: &mut Ui) -> Result<(), String> {
         handles::try_call(ui, self.id, "rename", &[]).map(|_| ())
+    }
+    pub fn set_image_bytes(self, ui: &mut Ui, data: &str) -> Result<(), String> {
+        handles::try_call(ui, self.id, "set_image_bytes", &[PropValue::String(data.to_string())]).map(|_| ())
+    }
+    pub fn set_image_file(self, ui: &mut Ui, path: &str) -> Result<(), String> {
+        handles::try_call(ui, self.id, "set_image_file", &[PropValue::String(path.to_string())]).map(|_| ())
+    }
+    pub fn clear_image(self, ui: &mut Ui) -> Result<(), String> {
+        handles::try_call(ui, self.id, "clear_image", &[]).map(|_| ())
+    }
+    pub fn set_focus(self, ui: &mut Ui) -> bool {
+        ui.set_focus(self.id)
     }
     pub fn content_height(self, ui: &mut Ui, width: f64) -> Result<f64, String> {
         let v = handles::try_call(ui, self.id, "content_height", &[width.into()])?;

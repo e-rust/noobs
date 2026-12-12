@@ -1028,6 +1028,65 @@ impl Default for JumpTask {
 
 /// Um registro do acesso tipado (no fio, um objeto JSON com os mesmos campos).
 #[derive(Clone, Debug, PartialEq)]
+pub struct ScreenRecord {
+    pub id: String,
+    pub name: String,
+    pub x: i64,
+    pub y: i64,
+    pub width: i64,
+    pub height: i64,
+    pub enabled: bool,
+    pub camera: bool,
+}
+
+impl ScreenRecord {
+    /// O registro lido do JSON.
+    pub fn from_json(v: &aylis::json::serde_json::Value) -> Self {
+        Self {
+            id: v.get("id").and_then(|x| x.as_str()).unwrap_or_default().to_string(),
+            name: v.get("name").and_then(|x| x.as_str()).unwrap_or_default().to_string(),
+            x: v.get("x").and_then(|x| x.as_i64()).unwrap_or_default(),
+            y: v.get("y").and_then(|x| x.as_i64()).unwrap_or_default(),
+            width: v.get("width").and_then(|x| x.as_i64()).unwrap_or_default(),
+            height: v.get("height").and_then(|x| x.as_i64()).unwrap_or_default(),
+            enabled: v.get("enabled").and_then(|x| x.as_bool()).unwrap_or_default(),
+            camera: v.get("camera").and_then(|x| x.as_bool()).unwrap_or_default(),
+        }
+    }
+
+    /// O registro em JSON.
+    pub fn to_json(&self) -> aylis::json::serde_json::Value {
+        let mut m = aylis::json::serde_json::Map::new();
+        m.insert("id".into(), aylis::json::serde_json::Value::from(self.id.clone()));
+        m.insert("name".into(), aylis::json::serde_json::Value::from(self.name.clone()));
+        m.insert("x".into(), aylis::json::serde_json::Value::from(self.x));
+        m.insert("y".into(), aylis::json::serde_json::Value::from(self.y));
+        m.insert("width".into(), aylis::json::serde_json::Value::from(self.width));
+        m.insert("height".into(), aylis::json::serde_json::Value::from(self.height));
+        m.insert("enabled".into(), aylis::json::serde_json::Value::from(self.enabled));
+        m.insert("camera".into(), aylis::json::serde_json::Value::from(self.camera));
+        aylis::json::serde_json::Value::Object(m)
+    }
+
+    /// A lista em JSON, como a tela grava.
+    pub fn list_text(items: &[Self]) -> String {
+        aylis::json::serde_json::Value::Array(items.iter().map(Self::to_json).collect()).to_string()
+    }
+
+    /// A lista do texto com o JSON (vazia se não é uma lista).
+    pub fn list_from_text(text: &str) -> Vec<Self> {
+        aylis::json::serde_json::from_str::<aylis::json::serde_json::Value>(text).ok().and_then(|j| j.as_array().map(|a| a.iter().map(Self::from_json).collect())).unwrap_or_default()
+    }
+}
+
+impl Default for ScreenRecord {
+    fn default() -> Self {
+        Self::from_json(&aylis::json::serde_json::Value::Null)
+    }
+}
+
+/// Um registro do acesso tipado (no fio, um objeto JSON com os mesmos campos).
+#[derive(Clone, Debug, PartialEq)]
 pub struct Suggestion {
     pub label: String,
     pub detail: String,

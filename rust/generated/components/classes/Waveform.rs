@@ -43,6 +43,18 @@ impl Waveform {
     pub fn set_paused(self, ui: &mut Ui, value: bool) {
         handles::write(ui, self.id, "paused", value)
     }
+    pub fn peaks(self, ui: &Ui) -> Vec<f64> {
+        handles::read_numbers(ui, self.id, "peaks")
+    }
+    pub fn set_peaks(self, ui: &mut Ui, value: &[f64]) {
+        handles::write(ui, self.id, "peaks", handles::numbers_value(value))
+    }
+    pub fn on_change(self, ui: &Ui) -> String {
+        handles::text(ui, handles::read(ui, self.id, "on_change"))
+    }
+    pub fn set_on_change(self, ui: &mut Ui, value: impl Into<String>) {
+        handles::write(ui, self.id, "on_change", Into::<String>::into(value))
+    }
     pub fn on_seek(self, ui: &Ui) -> String {
         handles::text(ui, handles::read(ui, self.id, "on_seek"))
     }
@@ -162,6 +174,12 @@ impl Waveform {
     }
     pub fn set_accepts_drops(self, ui: &mut Ui, value: bool) {
         handles::write(ui, self.id, "accepts_drops", value)
+    }
+    pub fn drop_outline(self, ui: &Ui) -> bool {
+        handles::read(ui, self.id, "drop_outline").and_then(|v| v.to_bool().ok()).unwrap_or_default()
+    }
+    pub fn set_drop_outline(self, ui: &mut Ui, value: bool) {
+        handles::write(ui, self.id, "drop_outline", value)
     }
     pub fn accepts_files(self, ui: &Ui) -> bool {
         handles::read(ui, self.id, "accepts_files").and_then(|v| v.to_bool().ok()).unwrap_or_default()
@@ -606,6 +624,9 @@ impl Waveform {
     }
     pub fn set_on_files_drop(self, ui: &mut Ui, value: impl Into<String>) {
         handles::write(ui, self.id, "on_files_drop", Into::<String>::into(value))
+    }
+    pub fn set_focus(self, ui: &mut Ui) -> bool {
+        ui.set_focus(self.id)
     }
     pub fn content_height(self, ui: &mut Ui, width: f64) -> Result<f64, String> {
         let v = handles::try_call(ui, self.id, "content_height", &[width.into()])?;

@@ -25,6 +25,12 @@ impl ScreenLayout {
     pub fn set_locked(self, ui: &mut Ui, value: bool) {
         handles::write(ui, self.id, "locked", value)
     }
+    pub fn screens(self, ui: &Ui) -> Vec<ScreenRecord> {
+        ScreenRecord::list_from_text(&handles::text(ui, handles::read(ui, self.id, "screens")))
+    }
+    pub fn set_screens(self, ui: &mut Ui, value: &[ScreenRecord]) {
+        handles::write(ui, self.id, "screens", PropValue::String(ScreenRecord::list_text(value)))
+    }
     pub fn on_change(self, ui: &Ui) -> String {
         handles::text(ui, handles::read(ui, self.id, "on_change"))
     }
@@ -144,6 +150,12 @@ impl ScreenLayout {
     }
     pub fn set_accepts_drops(self, ui: &mut Ui, value: bool) {
         handles::write(ui, self.id, "accepts_drops", value)
+    }
+    pub fn drop_outline(self, ui: &Ui) -> bool {
+        handles::read(ui, self.id, "drop_outline").and_then(|v| v.to_bool().ok()).unwrap_or_default()
+    }
+    pub fn set_drop_outline(self, ui: &mut Ui, value: bool) {
+        handles::write(ui, self.id, "drop_outline", value)
     }
     pub fn accepts_files(self, ui: &Ui) -> bool {
         handles::read(ui, self.id, "accepts_files").and_then(|v| v.to_bool().ok()).unwrap_or_default()
@@ -588,6 +600,15 @@ impl ScreenLayout {
     }
     pub fn set_on_files_drop(self, ui: &mut Ui, value: impl Into<String>) {
         handles::write(ui, self.id, "on_files_drop", Into::<String>::into(value))
+    }
+    pub fn set_image_bytes(self, ui: &mut Ui, id: &str, data: &str) -> Result<(), String> {
+        handles::try_call(ui, self.id, "set_image_bytes", &[PropValue::String(id.to_string()), PropValue::String(data.to_string())]).map(|_| ())
+    }
+    pub fn set_image_file(self, ui: &mut Ui, id: &str, path: &str) -> Result<(), String> {
+        handles::try_call(ui, self.id, "set_image_file", &[PropValue::String(id.to_string()), PropValue::String(path.to_string())]).map(|_| ())
+    }
+    pub fn set_focus(self, ui: &mut Ui) -> bool {
+        ui.set_focus(self.id)
     }
     pub fn content_height(self, ui: &mut Ui, width: f64) -> Result<f64, String> {
         let v = handles::try_call(ui, self.id, "content_height", &[width.into()])?;

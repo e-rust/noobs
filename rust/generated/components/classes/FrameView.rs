@@ -139,6 +139,12 @@ impl FrameView {
     pub fn set_accepts_drops(self, ui: &mut Ui, value: bool) {
         handles::write(ui, self.id, "accepts_drops", value)
     }
+    pub fn drop_outline(self, ui: &Ui) -> bool {
+        handles::read(ui, self.id, "drop_outline").and_then(|v| v.to_bool().ok()).unwrap_or_default()
+    }
+    pub fn set_drop_outline(self, ui: &mut Ui, value: bool) {
+        handles::write(ui, self.id, "drop_outline", value)
+    }
     pub fn accepts_files(self, ui: &Ui) -> bool {
         handles::read(ui, self.id, "accepts_files").and_then(|v| v.to_bool().ok()).unwrap_or_default()
     }
@@ -582,6 +588,15 @@ impl FrameView {
     }
     pub fn set_on_files_drop(self, ui: &mut Ui, value: impl Into<String>) {
         handles::write(ui, self.id, "on_files_drop", Into::<String>::into(value))
+    }
+    pub fn set_frame_bytes(self, ui: &mut Ui, data: &str, x: f64, y: f64, width: f64, height: f64) -> Result<(), String> {
+        handles::try_call(ui, self.id, "set_frame_bytes", &[PropValue::String(data.to_string()), x.into(), y.into(), width.into(), height.into()]).map(|_| ())
+    }
+    pub fn clear_frame(self, ui: &mut Ui) -> Result<(), String> {
+        handles::try_call(ui, self.id, "clear_frame", &[]).map(|_| ())
+    }
+    pub fn set_shift(self, ui: &mut Ui, dx: f64, dy: f64) -> Result<(), String> {
+        handles::try_call(ui, self.id, "set_shift", &[dx.into(), dy.into()]).map(|_| ())
     }
     pub fn content_height(self, ui: &mut Ui, width: f64) -> Result<f64, String> {
         let v = handles::try_call(ui, self.id, "content_height", &[width.into()])?;
