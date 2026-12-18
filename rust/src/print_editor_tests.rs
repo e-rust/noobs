@@ -124,6 +124,14 @@ impl Ed {
         self.h.press_with(KeyEvent { key: Key::Char(c), modifiers: Modifiers { ctrl: true, ..Default::default() }, ..Default::default() });
     }
 
+    /// Fecha com o Esc: o primeiro só solta a ferramenta, se houver uma.
+    fn close(&mut self) {
+        self.key(Key::Escape);
+        if with(|s| s.open && s.editing) {
+            self.key(Key::Escape);
+        }
+    }
+
     fn ctrl_shift(&mut self, c: char) {
         self.h.press_with(KeyEvent { key: Key::Char(c), modifiers: Modifiers { ctrl: true, shift: true, ..Default::default() }, ..Default::default() });
     }
@@ -396,18 +404,63 @@ fn refaz_a_area_copia_e_cancela() {
     e.button(ShotButton::SaveOpen);
     assert_eq!(take_done().pop().flatten().map(|d| d.action), Some(ShotAction::SaveOpen));
 
-    // Esc: cancelado (None); o botão direito também.
+    // Esc com uma ferramenta: solta ela (o modo de arrastar); o segundo cancela (None).
     let mut e = Ed::open();
     e.drag((10.0, 10.0), (210.0, 110.0));
+    assert_eq!(with(|s| s.tool), Some(Tool::Arrow));
+    e.key(Key::Escape);
+    assert!(take_done().is_empty() && with(|s| s.tool.is_none() && s.open), "o primeiro Esc só solta a ferramenta");
+    e.drag((50.0, 50.0), (80.0, 60.0));
+    assert_eq!(with(|s| s.sel), Some(RectF::new(40.0, 20.0, 200.0, 100.0)), "sem ferramenta, arrastar move a área");
     e.key(Key::Escape);
     let done = take_done();
     assert!(done.len() == 1 && done[0].is_none(), "cancelado: {done:?}");
+    // Solta pelo Esc, a ferramenta continua a do próximo print.
+    let mut e = Ed::open();
+    assert_eq!(with(|s| s.tool), Some(Tool::Arrow), "a seta volta no próximo print");
+    e.key(Key::Escape);
+    take_done();
+
+    // O botão direito antes de escolher a área cancela; com a área, abre o seletor de cores
+    // no ponto do clique, sem cancelar.
     let mut e = Ed::open();
     e.h.ui.pointer_down(e.form, Ed::ev(400.0, 400.0, PointerButton::Secondary));
     e.h.ui.pointer_up(e.form, Ed::ev(400.0, 400.0, PointerButton::Secondary));
     e.h.settle();
     let done = take_done();
     assert!(done.len() == 1 && done[0].is_none(), "o botão direito cancela: {done:?}");
+    let mut e = Ed::open();
+    e.drag((100.0, 100.0), (700.0, 500.0));
+    e.h.ui.pointer_down(e.form, Ed::ev(300.0, 200.0, PointerButton::Secondary));
+    e.h.ui.pointer_up(e.form, Ed::ev(300.0, 200.0, PointerButton::Secondary));
+    e.h.settle();
+    assert!(take_done().is_empty() && with(|s| s.picker), "o seletor abriu");
+    let picker = with(|s| s.bar.as_ref().and_then(|b| b.picker)).expect("o seletor");
+    assert_eq!((picker.x, picker.y), (300.0, 200.0), "no ponto do clique");
+    let c = with(|s| s.bar.as_ref().and_then(|b| b.button(ShotButton::Color(3)))).expect("uma cor");
+    e.click(c.center().x, c.center().y);
+    assert_eq!(with(|s| (s.color, s.picker)), (an::PALETTE[3], false), "escolher a cor fecha");
+    e.close();
+    take_done();
+}
+
+/// Qualquer ponto da borda da área puxa aquele lado (não só as 8 alças), com qualquer
+/// ferramenta.
+#[test]
+fn a_borda_toda_muda_o_tamanho() {
+    let _t = crate::testkit::begin();
+    let mut e = Ed::open();
+    e.drag((100.0, 100.0), (700.0, 500.0));
+    assert_eq!(with(|s| s.tool), Some(Tool::Arrow));
+    // A borda de cima, longe do meio e dos cantos: puxa só o lado de cima.
+    e.drag((200.0, 100.0), (200.0, 150.0));
+    assert_eq!(with(|s| s.sel), Some(RectF::new(100.0, 150.0, 600.0, 350.0)));
+    // A da direita, perto de baixo.
+    e.drag((700.0, 450.0), (650.0, 450.0));
+    assert_eq!(with(|s| s.sel), Some(RectF::new(100.0, 150.0, 550.0, 350.0)));
+    assert!(e.marks().is_empty(), "puxar a borda não desenha");
+    e.close();
+    take_done();
 }
 
 /// A cor: a barra mostra só a atual; clicar nela abre o seletor (as cores prontas e a faixa
@@ -447,7 +500,7 @@ fn seletor_de_cores() {
     let c = with(|s| s.color);
     assert!((c >> 16) & 0xFF < 0x40 && (c & 0xFF) > 0xC0 && (c >> 8) & 0xFF > 0xC0, "ciano: {c:08X}");
     assert!(!with(|s| s.picker), "soltar fecha o seletor");
-    e.key(Key::Escape);
+    e.close();
     take_done();
 }
 
@@ -508,7 +561,7 @@ fn menos_e_mais() {
     e.button(ShotButton::Bigger);
     assert_eq!(with(|s| s.font_size), an::SIZE_DEFAULT + an::SIZE_STEP);
     assert_eq!(bar(), before, "a barra fica do mesmo tamanho");
-    e.key(Key::Escape);
+    e.close();
     take_done();
 }
 
@@ -684,7 +737,7 @@ fn lembra_ferramenta_e_cor() {
     e.button(ShotButton::Tool(Tool::Text));
     e.button(ShotButton::Color(1));
     e.wheel(-2);
-    e.key(Key::Escape);
+    e.close();
     take_done();
     // A memória zerada (fechar o NoOBS) lê de volta do config.
     with(|s| *s = State::default());
@@ -852,7 +905,11 @@ fn a_edicao_acompanha_a_janela() {
 
     e.h.ui.pointer_up(e.form, Ed::ev(300.0, 300.0, PointerButton::Secondary));
     e.h.settle();
-    assert!(is_editing() && take_done().is_empty(), "o botão direito não cancela");
+    assert!(is_editing() && take_done().is_empty() && with(|s| s.picker), "o botão direito abre o seletor, sem cancelar");
+    e.key(Key::Escape);
+    assert!(is_editing() && with(|s| !s.picker), "o Esc fecha o seletor");
+    e.key(Key::Escape);
+    assert!(is_editing() && with(|s| s.tool.is_none()), "o Esc solta a ferramenta");
     e.key(Key::Escape);
     assert!(!is_editing() && !e.h.ui.contains(child), "fechou e saiu da janela");
     assert!(matches!(take_done()[..], [None]), "cancelado");

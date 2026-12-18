@@ -428,6 +428,11 @@ struct State {
     texts_at: (f32, f32),
     bar: Option<Bar>,
     picker: bool,
+    /// Onde o seletor abre: no ponto do clique com o botão direito; `None`, embaixo do botão
+    /// da cor, na barra.
+    picker_at: Option<PointF>,
+    /// A ferramenta que o Esc soltou: continua sendo a "última usada" do próximo print.
+    esc_tool: Option<Tool>,
     hue_drag: bool,
     hover: Option<ShotButton>,
     cursor: &'static str,
@@ -774,6 +779,8 @@ fn reset(s: &mut State) {
     s.texts_at = (0.0, 0.0);
     s.bar = None;
     s.picker = false;
+    s.picker_at = None;
+    s.esc_tool = None;
     s.hue_drag = false;
     s.hover = None;
     s.cursor = "crosshair";
@@ -818,7 +825,9 @@ fn save_prefs(s: &State) {
     }
     // A ferramenta só vira a "última usada" se foi trocada: a que o atalho escolheu, sem
     // trocar, não muda a dos outros atalhos.
-    let tool = s.tool.map_or("none", Tool::key);
+    // Solta pelo Esc, a ferramenta continua a de antes.
+    let kept = s.tool.or(s.esc_tool);
+    let tool = kept.map_or("none", Tool::key);
     for (key, value) in [
         ("shotWidth", s.width.to_string()),
         ("shotFontSize", s.font_size.to_string()),
@@ -828,7 +837,7 @@ fn save_prefs(s: &State) {
         ("shotPointerSize", s.pointer_size.to_string()),
         ("shotPointerAngle", s.pointer_angle.to_string()),
     ] {
-        if key == "shotTool" && s.tool == s.tool_at_open {
+        if key == "shotTool" && kept == s.tool_at_open {
             continue;
         }
         if config::get_config_str(key, "") != value {
@@ -1109,10 +1118,20 @@ fn handle_px(k: f32) -> f32 {
     sx(k, 8.0)
 }
 
-/// A alça sob `p` (com folga em volta, para pegar fácil).
+/// A alça sob `p` (com folga em volta, para pegar fácil); fora delas, qualquer ponto da borda
+/// puxa aquele lado.
 fn handle_at(r: RectF, p: PointF, k: f32) -> Option<Grab> {
     let reach = sx(k, 7.0);
-    handles(r).find(|(c, _)| (p.x - c.x).abs() <= reach && (p.y - c.y).abs() <= reach).map(|(_, g)| g)
+    if let Some((_, g)) = handles(r).find(|(c, _)| (p.x - c.x).abs() <= reach && (p.y - c.y).abs() <= reach) {
+        return Some(g);
+    }
+    let along_x = p.x >= r.x - reach && p.x <= r.right() + reach;
+    let along_y = p.y >= r.y - reach && p.y <= r.bottom() + reach;
+    let left = along_y && (p.x - r.x).abs() <= reach;
+    let right = along_y && !left && (p.x - r.right()).abs() <= reach;
+    let top = along_x && (p.y - r.y).abs() <= reach;
+    let bottom = along_x && !top && (p.y - r.bottom()).abs() <= reach;
+    (left || right || top || bottom).then_some(Grab::Edges { left, top, right, bottom })
 }
 
 /// Altura de uma linha de texto do tamanho `size` (a da Segoe UI).
@@ -1214,6 +1233,14 @@ fn layout_bar(s: &State) -> Option<Bar> {
     let mut buttons: Vec<(ShotButton, RectF)> = rel.into_iter().map(|(b, x, w)| (b, RectF::new(bx + x, by + gap, w, h))).collect();
     let seps = seps.into_iter().map(|x| bx + x).collect();
     let mut picker = None;
+    // O canto do seletor de `pw` × `ph`: no clique direito (dentro da janela e sem cobrir a
+    // barra) ou embaixo do botão `anchor` (em cima, sem espaço).
+    let place = |pw: f32, ph: f32, anchor: RectF, g: f32| -> (f32, f32) {
+        let below = if rect.bottom() + g + ph <= ch { rect.bottom() + g } else { rect.y - g - ph };
+        let Some(at) = s.picker_at else { return (anchor.x.clamp(0.0, (cw - pw).max(0.0)), below) };
+        let (px, py) = (at.x.clamp(0.0, (cw - pw).max(0.0)), at.y.clamp(0.0, (ch - ph).max(0.0)));
+        if RectF::new(px, py, pw, ph).intersects(rect) { (px, below) } else { (px, py) }
+    };
     if s.picker && pointer {
         // Os ponteiros, em duas linhas de sete, e embaixo "Meus cursores do Windows".
         let (sw, g, p, cols, own_h) = (sx(k, 32.0), sx(k, 4.0), sx(k, 8.0), 7usize, sx(k, 28.0));
@@ -1221,8 +1248,7 @@ fn layout_bar(s: &State) -> Option<Bar> {
         let pw = 2.0 * p + cols as f32 * sw + (cols as f32 - 1.0) * g;
         let ph = 2.0 * p + rows * sw + (rows - 1.0) * g + g + own_h;
         let anchor = buttons.iter().find(|(b, _)| *b == ShotButton::PointerMenu).map_or(rect, |(_, r)| *r);
-        let px = anchor.x.clamp(0.0, (cw - pw).max(0.0));
-        let py = if rect.bottom() + g + ph <= ch { rect.bottom() + g } else { rect.y - g - ph };
+        let (px, py) = place(pw, ph, anchor, g);
         for i in 0..pt::KINDS.len() {
             let (row, col) = ((i / cols) as f32, (i % cols) as f32);
             buttons.push((ShotButton::PointerKind(i), RectF::new(px + p + col * (sw + g), py + p + row * (sw + g), sw, sw)));
@@ -1236,8 +1262,7 @@ fn layout_bar(s: &State) -> Option<Bar> {
         let rows = an::PALETTE.len().div_ceil(cols) as f32;
         let ph = 2.0 * p + rows * (sw + g) + hue_h;
         let anchor = buttons.iter().find(|(b, _)| *b == ShotButton::ColorMenu).map_or(rect, |(_, r)| *r);
-        let px = anchor.x.clamp(0.0, (cw - pw).max(0.0));
-        let py = if rect.bottom() + g + ph <= ch { rect.bottom() + g } else { rect.y - g - ph };
+        let (px, py) = place(pw, ph, anchor, g);
         for i in 0..an::PALETTE.len() {
             let (row, col) = ((i / cols) as f32, (i % cols) as f32);
             buttons.push((ShotButton::Color(i), RectF::new(px + p + col * (sw + g), py + p + row * (sw + g), sw, sw)));
@@ -1971,22 +1996,16 @@ fn run_button(ui: &mut Ui, b: ShotButton, p: PointF) {
         ShotButton::Save => finish(ui, ShotAction::Save),
         ShotButton::Tool(t) => {
             // A ativa de novo: solta (sem ferramenta, arrastar dentro move a área).
-            end_typing(ui);
-            with(|s| {
-                s.tool = if s.tool == Some(t) { None } else { Some(t) };
-                s.picker = false;
-                // A seleção de texto é da ferramenta de texto: saindo dela, some.
-                if s.tool != Some(Tool::Ocr) {
-                    s.text_sel = None;
-                    s.text_anchor = None;
-                }
-            });
-            damage_stage(ui);
-            refresh_bar(ui);
+            let next = with(|s| if s.tool == Some(t) { None } else { Some(t) });
+            set_tool(ui, next);
+            with(|s| s.esc_tool = None);
         }
         ShotButton::Undo => undo(ui),
         ShotButton::ColorMenu | ShotButton::PointerMenu => {
-            with(|s| s.picker = !s.picker);
+            with(|s| {
+                s.picker = !s.picker;
+                s.picker_at = None;
+            });
             refresh_bar(ui);
         }
         ShotButton::PointerKind(i) => {
@@ -2016,6 +2035,42 @@ fn run_button(ui: &mut Ui, b: ShotButton, p: PointF) {
         ShotButton::Bigger => wheel_steps(ui, 1),
         ShotButton::Size => {}
     }
+}
+
+/// Troca a ferramenta (`None`: sem ferramenta, o modo de arrastar a área).
+fn set_tool(ui: &mut Ui, tool: Option<Tool>) {
+    end_typing(ui);
+    with(|s| {
+        s.tool = tool;
+        s.picker = false;
+        // A seleção de texto é da ferramenta de texto: saindo dela, some.
+        if s.tool != Some(Tool::Ocr) {
+            s.text_sel = None;
+            s.text_anchor = None;
+        }
+    });
+    damage_stage(ui);
+    refresh_bar(ui);
+}
+
+/// O Esc com uma ferramenta: solta ela (o modo de arrastar a área); o próximo Esc fecha.
+fn release_tool(ui: &mut Ui) {
+    with(|s| s.esc_tool = s.tool.or(s.esc_tool));
+    set_tool(ui, None);
+    let p = with(|s| s.form).and_then(|f| ui.pointer_position(f));
+    if let Some(p) = p {
+        set_cursor(ui, cursor_at(p));
+    }
+}
+
+/// O clique com o botão direito numa área escolhida: o seletor de cores abre ali.
+fn open_picker_at(ui: &mut Ui, p: PointF) {
+    with(|s| {
+        s.picker = true;
+        s.picker_at = Some(p);
+        s.hover = None;
+    });
+    refresh_bar(ui);
 }
 
 /// O botão da barra (ou do seletor aberto) sob `p` (form).
@@ -2320,7 +2375,16 @@ fn stage_move(ui: &mut Ui, e: &PointerEvent) {
 fn stage_up(ui: &mut Ui, e: &PointerEvent) {
     log_pointer("soltou", e);
     if e.button == PointerButton::Secondary {
-        // Na janela do NoOBS, o botão direito não joga a edição fora.
+        // Com a área escolhida, o botão direito abre o seletor de cores ali.
+        let (editing, busy) = with(|s| (s.editing && s.sel.is_some(), s.anchor.is_some() || s.drawing.is_some() || s.stroke.is_some() || s.adjust.is_some() || s.hue_drag));
+        if editing {
+            if !busy {
+                end_typing(ui);
+                open_picker_at(ui, e.position);
+            }
+            return;
+        }
+        // Escolhendo a área (no print), cancela; na janela do NoOBS, não joga a edição fora.
         if WHICH.get() == SHOT {
             cancel(ui);
         }
@@ -2409,7 +2473,13 @@ fn bar_down(ui: &mut Ui, e: &PointerEvent) {
         return;
     }
     let p = bar_point(e.position);
-    let Some(b) = button_at(p) else { return };
+    let Some(b) = button_at(p) else {
+        // O vão entre a barra e o seletor aberto longe dela: é clique fora, e fecha.
+        if with(|s| std::mem::replace(&mut s.picker, false)) {
+            refresh_bar(ui);
+        }
+        return;
+    };
     // Seletor aberto e um botão da barra: fecha ele e o botão funciona (menos o da cor,
     // que era o que fechava).
     let picker = with(|s| s.picker);
@@ -2480,6 +2550,8 @@ fn key_down(ui: &mut Ui, k: &KeyEvent) {
         _ if ctrl && style_bit.is_some() && (typing || tool == Some(Tool::Text)) => toggle_text_style(ui, style_bit.unwrap_or(0)),
         // O resto do teclado é do texto (as setas, Home, End, Ctrl+A/C/X/V/Z...).
         _ if typing => return,
+        // Com uma ferramenta, o Esc solta ela (o modo de arrastar); o próximo fecha.
+        Key::Escape if editing && tool.is_some() => release_tool(ui),
         Key::Escape if WHICH.get() == EDIT => cancel(ui),
         Key::Escape => with(|s| s.esc_down = true),
         Key::Enter if editing => finish(ui, if shift { ShotAction::SaveOpen } else { ShotAction::Save }),
