@@ -6,12 +6,6 @@
 
 #[cfg(any(test, feature = "app-tests"))]
 use serde_json::json;
-use windows::core::HSTRING;
-use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER};
-use windows::Win32::UI::Shell::{
-    FileOpenDialog, IFileOpenDialog, IShellItem, SHCreateItemFromParsingName, FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST,
-    FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
-};
 
 use crate::{config, encoder, lang, log, mic_watch, record_watch, ui, update, version};
 
@@ -182,39 +176,43 @@ pub fn handle_set_mute_when_device_muted(enable: bool) {
 // Pasta de gravação e biblioteca
 // ---------------------------------------------------------------------------
 
-/// Diálogo nativo de "selecionar pasta" (`IFileOpenDialog`).
-fn pick_folder(initial: &str) -> Option<String> {
-    // Teste: o diálogo é modal e esperaria um clique.
+/// O diálogo de "selecionar pasta" do Aylis, começando em `initial`, com a janela principal
+/// de dona. Assíncrono: `done` recebe a pasta escolhida, na thread da tela; cancelado, não
+/// é chamado.
+fn pick_folder(title: &str, initial: &str, done: impl FnOnce(String) + 'static) {
+    // Teste: o diálogo esperaria um clique.
     #[cfg(test)]
     {
+        let _ = (title, done);
         crate::testkit::record_effect(format!("pick_folder:{initial}"));
-        return None;
+        return;
     }
     #[allow(unreachable_code)]
-    unsafe {
-        let dlg: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
-        let opts = dlg.GetOptions().ok()?;
-        dlg.SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST).ok()?;
-        let _ = dlg.SetTitle(&HSTRING::from(lang::tr("Pasta de saída das gravações")));
-        if !initial.is_empty() && std::path::Path::new(initial).is_dir() {
-            if let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(initial), None) {
-                let _ = dlg.SetFolder(&item);
-            }
-        }
-        dlg.Show(Some(ui::main_window())).ok()?;
-        let item = dlg.GetResult().ok()?;
-        let p = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
-        let path = p.to_string().ok();
-        CoTaskMemFree(Some(p.0 as *const _));
-        path
+    {
+        let options = aylis::core::platform::FileDialogOptions {
+            title: title.to_owned(),
+            directory: if std::path::Path::new(initial).is_dir() { initial.to_owned() } else { String::new() },
+            folder: true,
+            owner: crate::app_view::main_form(),
+            ..Default::default()
+        };
+        crate::app_view::with_ui(move |ui| {
+            let Some(owner) = options.owner else { return };
+            let chosen = ui.choose_files(options);
+            ui.spawn_local(owner, chosen, move |_, paths| {
+                if let Some(picked) = paths.into_iter().next().filter(|p| !p.is_empty()) {
+                    done(picked);
+                }
+            });
+        });
     }
 }
 
 pub fn handle_pick_record_dir() {
     let current = recording::record_dir().to_string_lossy().into_owned();
-    if let Some(picked) = pick_folder(&current) {
+    pick_folder(&lang::tr("Pasta de saída das gravações"), &current, |picked| {
         crate::view::call(move |v| v.record_dir_picked(&picked));
-    }
+    });
 }
 
 /// Vazio = restaurar o padrão (`%USERPROFILE%\Videos`). A navegação volta à
@@ -238,10 +236,10 @@ pub fn handle_set_record_dir(path: &str) {
     record_watch::update_dir(&recording::record_dir().to_string_lossy());
 }
 
-/// "Procurar..." da pasta dos prints: o diálogo de pasta, começando na atual. `None`:
-/// cancelado.
-pub fn handle_pick_print_dir() -> Option<String> {
-    pick_folder(&recording::print_dir().to_string_lossy())
+/// "Procurar..." da pasta dos prints: o diálogo de pasta, começando na atual. `done` recebe
+/// a escolhida (cancelado, não é chamado).
+pub fn handle_pick_print_dir(done: impl FnOnce(String) + 'static) {
+    pick_folder(&lang::tr("Pasta de saída das gravações"), &recording::print_dir().to_string_lossy(), done);
 }
 
 /// A pasta dos prints. Vazio = a pasta das gravações (o padrão). `false`: a pasta não

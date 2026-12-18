@@ -487,6 +487,30 @@ impl Edit {
     pub fn set_translate_y(self, ui: &mut Ui, value: f64) {
         handles::write(ui, self.id, "translate_y", value)
     }
+    pub fn zoom_x(self, ui: &Ui) -> f64 {
+        handles::read(ui, self.id, "zoom_x").and_then(|v| v.to_f64().ok()).unwrap_or_default()
+    }
+    pub fn set_zoom_x(self, ui: &mut Ui, value: f64) {
+        handles::write(ui, self.id, "zoom_x", value)
+    }
+    pub fn zoom_y(self, ui: &Ui) -> f64 {
+        handles::read(ui, self.id, "zoom_y").and_then(|v| v.to_f64().ok()).unwrap_or_default()
+    }
+    pub fn set_zoom_y(self, ui: &mut Ui, value: f64) {
+        handles::write(ui, self.id, "zoom_y", value)
+    }
+    pub fn zoom_origin_x(self, ui: &Ui) -> f64 {
+        handles::read(ui, self.id, "zoom_origin_x").and_then(|v| v.to_f64().ok()).unwrap_or_default()
+    }
+    pub fn set_zoom_origin_x(self, ui: &mut Ui, value: f64) {
+        handles::write(ui, self.id, "zoom_origin_x", value)
+    }
+    pub fn zoom_origin_y(self, ui: &Ui) -> f64 {
+        handles::read(ui, self.id, "zoom_origin_y").and_then(|v| v.to_f64().ok()).unwrap_or_default()
+    }
+    pub fn set_zoom_origin_y(self, ui: &mut Ui, value: f64) {
+        handles::write(ui, self.id, "zoom_origin_y", value)
+    }
     pub fn aspect_ratio(self, ui: &Ui) -> f64 {
         handles::read(ui, self.id, "aspect_ratio").and_then(|v| v.to_f64().ok()).unwrap_or_default()
     }
@@ -727,6 +751,18 @@ impl Edit {
     pub fn set_on_pointer_down(self, ui: &mut Ui, value: impl Into<String>) {
         handles::write(ui, self.id, "on_pointer_down", Into::<String>::into(value))
     }
+    pub fn on_pointer_down_outside(self, ui: &Ui) -> String {
+        handles::text(ui, handles::read(ui, self.id, "on_pointer_down_outside"))
+    }
+    pub fn set_on_pointer_down_outside(self, ui: &mut Ui, value: impl Into<String>) {
+        handles::write(ui, self.id, "on_pointer_down_outside", Into::<String>::into(value))
+    }
+    pub fn on_child_pointer_down(self, ui: &Ui) -> String {
+        handles::text(ui, handles::read(ui, self.id, "on_child_pointer_down"))
+    }
+    pub fn set_on_child_pointer_down(self, ui: &mut Ui, value: impl Into<String>) {
+        handles::write(ui, self.id, "on_child_pointer_down", Into::<String>::into(value))
+    }
     pub fn on_pointer_up(self, ui: &Ui) -> String {
         handles::text(ui, handles::read(ui, self.id, "on_pointer_up"))
     }
@@ -750,6 +786,18 @@ impl Edit {
     }
     pub fn set_on_pointer_leave(self, ui: &mut Ui, value: impl Into<String>) {
         handles::write(ui, self.id, "on_pointer_leave", Into::<String>::into(value))
+    }
+    pub fn on_pointer_enter_within(self, ui: &Ui) -> String {
+        handles::text(ui, handles::read(ui, self.id, "on_pointer_enter_within"))
+    }
+    pub fn set_on_pointer_enter_within(self, ui: &mut Ui, value: impl Into<String>) {
+        handles::write(ui, self.id, "on_pointer_enter_within", Into::<String>::into(value))
+    }
+    pub fn on_pointer_leave_within(self, ui: &Ui) -> String {
+        handles::text(ui, handles::read(ui, self.id, "on_pointer_leave_within"))
+    }
+    pub fn set_on_pointer_leave_within(self, ui: &mut Ui, value: impl Into<String>) {
+        handles::write(ui, self.id, "on_pointer_leave_within", Into::<String>::into(value))
     }
     pub fn on_wheel(self, ui: &Ui) -> String {
         handles::text(ui, handles::read(ui, self.id, "on_wheel"))

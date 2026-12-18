@@ -43,6 +43,24 @@ impl ApplicationEvents {
     pub fn set_reduced_motion(self, ui: &mut Ui, value: aylis::prelude::MotionPreference) {
         handles::write(ui, self.id, "reduced_motion", PropValue::enum_value(value))
     }
+    pub fn glass_effect(self, ui: &Ui) -> aylis::prelude::GlassEffect {
+        handles::read_enum::<aylis::prelude::GlassEffect>(ui, self.id, "glass_effect")
+    }
+    pub fn set_glass_effect(self, ui: &mut Ui, value: aylis::prelude::GlassEffect) {
+        handles::write(ui, self.id, "glass_effect", PropValue::enum_value(value))
+    }
+    pub fn dialogs_in_window(self, ui: &Ui) -> bool {
+        handles::read(ui, self.id, "dialogs_in_window").and_then(|v| v.to_bool().ok()).unwrap_or_default()
+    }
+    pub fn set_dialogs_in_window(self, ui: &mut Ui, value: bool) {
+        handles::write(ui, self.id, "dialogs_in_window", value)
+    }
+    pub fn window_icon(self, ui: &Ui) -> String {
+        handles::text(ui, handles::read(ui, self.id, "window_icon"))
+    }
+    pub fn set_window_icon(self, ui: &mut Ui, value: impl Into<String>) {
+        handles::write(ui, self.id, "window_icon", Into::<String>::into(value))
+    }
     pub fn on_exception(self, ui: &Ui) -> String {
         handles::text(ui, handles::read(ui, self.id, "on_exception"))
     }

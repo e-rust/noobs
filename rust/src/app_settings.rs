@@ -1710,7 +1710,7 @@ fn compare_view(ui: &mut Ui, frm: &g::FraVideoComponents, r: &VideoTestState, a:
     frm.pnlVtStage.set_visible(ui, img_a.is_some());
     with(|s| s.vt.geom = None);
     let Some(img_a) = img_a else { return };
-    let scale = crate::app_player::window_scale().max(0.5);
+    let scale = crate::app_player::window_scale(ui).max(0.5);
     let (iw, ih) = (r.width.max(1) as f32 / scale, r.height.max(1) as f32 / scale);
     let w = col_w() - 2.0;
     // Cabe na largura e na altura do quadro (até 420): só pela largura, uma imagem 16:9 na
@@ -2447,13 +2447,16 @@ pub mod files {
     }
 
     /// "Procurar..." da pasta dos prints: a escolhida vai para o campo e para a config.
-    pub fn print_browse(ui: &mut Ui) {
-        let Some(picked) = settings::handle_pick_print_dir() else { return };
-        if settings::handle_set_print_dir(&picked) {
-            if let Some(frm) = FraFiles::components(ui) {
-                frm.edtPrintDir.set_text(ui, picked.as_str());
+    pub fn print_browse(_ui: &mut Ui) {
+        settings::handle_pick_print_dir(|picked| {
+            if settings::handle_set_print_dir(&picked) {
+                with_ui(move |ui| {
+                    if let Some(frm) = FraFiles::components(ui) {
+                        frm.edtPrintDir.set_text(ui, picked.as_str());
+                    }
+                });
             }
-        }
+        });
     }
 
     /// A pasta dos prints digitada (ao sair do campo ou no Enter). Não existe: o campo

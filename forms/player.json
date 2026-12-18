@@ -480,6 +480,7 @@
                     "class": "Waveform",
                     "name": "wavPlayer",
                     "seek_bar": true,
+                    "on_change": "player_scrub",
                     "on_seek": "player_seek",
                     "align": "client",
                     "margins": [12, 0, 0, 0]

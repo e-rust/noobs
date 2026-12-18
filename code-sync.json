@@ -151,6 +151,7 @@
     "frmPlayer.player_info": 1,
     "frmPlayer.player_mute": 1,
     "frmPlayer.player_play": 1,
+    "frmPlayer.player_scrub": 1,
     "frmPlayer.player_seek": 1,
     "frmPlayer.player_side_close": 1,
     "frmPlayer.player_side_scroll": 1,
@@ -362,6 +363,7 @@
         "frmPlayer/scrPlayerSide.on_scroll": "player_side_scroll",
         "frmPlayer/tmrFlash.on_frame": "player_flash_frame",
         "frmPlayer/trkVolume.on_change": "player_volume",
+        "frmPlayer/wavPlayer.on_change": "player_scrub",
         "frmPlayer/wavPlayer.on_seek": "player_seek",
         "frmSettings/btnSetBack.on_click": "settings_close",
         "frmSettings/lySettings.on_resize": "settings_resize",
@@ -980,6 +982,10 @@
         },
         "frmPlayer.player_play": {
           "hash": "v2:124d1e0cbda988c7",
+          "seen": 1
+        },
+        "frmPlayer.player_scrub": {
+          "hash": "v2:e481cb9a2de55c07",
           "seen": 1
         },
         "frmPlayer.player_seek": {

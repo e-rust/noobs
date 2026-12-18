@@ -235,6 +235,30 @@ impl Memo {
     pub fn set_highlight_words(self, ui: &mut Ui, value: &[impl AsRef<str>]) {
         handles::write(ui, self.id, "highlight_words", handles::list_value(value))
     }
+    pub fn line_height(self, ui: &Ui) -> f64 {
+        handles::read(ui, self.id, "line_height").and_then(|v| v.to_f64().ok()).unwrap_or_default()
+    }
+    pub fn set_line_height(self, ui: &mut Ui, value: f64) {
+        handles::write(ui, self.id, "line_height", value)
+    }
+    pub fn selection_gap(self, ui: &Ui) -> f64 {
+        handles::read(ui, self.id, "selection_gap").and_then(|v| v.to_f64().ok()).unwrap_or_default()
+    }
+    pub fn set_selection_gap(self, ui: &mut Ui, value: f64) {
+        handles::write(ui, self.id, "selection_gap", value)
+    }
+    pub fn selection_color(self, ui: &Ui) -> aylis::prelude::Color {
+        handles::read(ui, self.id, "selection_color").and_then(|v| v.to_color().ok()).unwrap_or_default()
+    }
+    pub fn set_selection_color(self, ui: &mut Ui, value: impl Into<handles::ColorRef>) {
+        handles::write(ui, self.id, "selection_color", Into::<handles::ColorRef>::into(value))
+    }
+    pub fn current_line_color(self, ui: &Ui) -> aylis::prelude::Color {
+        handles::read(ui, self.id, "current_line_color").and_then(|v| v.to_color().ok()).unwrap_or_default()
+    }
+    pub fn set_current_line_color(self, ui: &mut Ui, value: impl Into<handles::ColorRef>) {
+        handles::write(ui, self.id, "current_line_color", Into::<handles::ColorRef>::into(value))
+    }
     pub fn caret_color(self, ui: &Ui) -> aylis::prelude::Color {
         handles::read(ui, self.id, "caret_color").and_then(|v| v.to_color().ok()).unwrap_or_default()
     }
@@ -544,6 +568,30 @@ impl Memo {
     pub fn set_translate_y(self, ui: &mut Ui, value: f64) {
         handles::write(ui, self.id, "translate_y", value)
     }
+    pub fn zoom_x(self, ui: &Ui) -> f64 {
+        handles::read(ui, self.id, "zoom_x").and_then(|v| v.to_f64().ok()).unwrap_or_default()
+    }
+    pub fn set_zoom_x(self, ui: &mut Ui, value: f64) {
+        handles::write(ui, self.id, "zoom_x", value)
+    }
+    pub fn zoom_y(self, ui: &Ui) -> f64 {
+        handles::read(ui, self.id, "zoom_y").and_then(|v| v.to_f64().ok()).unwrap_or_default()
+    }
+    pub fn set_zoom_y(self, ui: &mut Ui, value: f64) {
+        handles::write(ui, self.id, "zoom_y", value)
+    }
+    pub fn zoom_origin_x(self, ui: &Ui) -> f64 {
+        handles::read(ui, self.id, "zoom_origin_x").and_then(|v| v.to_f64().ok()).unwrap_or_default()
+    }
+    pub fn set_zoom_origin_x(self, ui: &mut Ui, value: f64) {
+        handles::write(ui, self.id, "zoom_origin_x", value)
+    }
+    pub fn zoom_origin_y(self, ui: &Ui) -> f64 {
+        handles::read(ui, self.id, "zoom_origin_y").and_then(|v| v.to_f64().ok()).unwrap_or_default()
+    }
+    pub fn set_zoom_origin_y(self, ui: &mut Ui, value: f64) {
+        handles::write(ui, self.id, "zoom_origin_y", value)
+    }
     pub fn aspect_ratio(self, ui: &Ui) -> f64 {
         handles::read(ui, self.id, "aspect_ratio").and_then(|v| v.to_f64().ok()).unwrap_or_default()
     }
@@ -784,6 +832,18 @@ impl Memo {
     pub fn set_on_pointer_down(self, ui: &mut Ui, value: impl Into<String>) {
         handles::write(ui, self.id, "on_pointer_down", Into::<String>::into(value))
     }
+    pub fn on_pointer_down_outside(self, ui: &Ui) -> String {
+        handles::text(ui, handles::read(ui, self.id, "on_pointer_down_outside"))
+    }
+    pub fn set_on_pointer_down_outside(self, ui: &mut Ui, value: impl Into<String>) {
+        handles::write(ui, self.id, "on_pointer_down_outside", Into::<String>::into(value))
+    }
+    pub fn on_child_pointer_down(self, ui: &Ui) -> String {
+        handles::text(ui, handles::read(ui, self.id, "on_child_pointer_down"))
+    }
+    pub fn set_on_child_pointer_down(self, ui: &mut Ui, value: impl Into<String>) {
+        handles::write(ui, self.id, "on_child_pointer_down", Into::<String>::into(value))
+    }
     pub fn on_pointer_up(self, ui: &Ui) -> String {
         handles::text(ui, handles::read(ui, self.id, "on_pointer_up"))
     }
@@ -807,6 +867,18 @@ impl Memo {
     }
     pub fn set_on_pointer_leave(self, ui: &mut Ui, value: impl Into<String>) {
         handles::write(ui, self.id, "on_pointer_leave", Into::<String>::into(value))
+    }
+    pub fn on_pointer_enter_within(self, ui: &Ui) -> String {
+        handles::text(ui, handles::read(ui, self.id, "on_pointer_enter_within"))
+    }
+    pub fn set_on_pointer_enter_within(self, ui: &mut Ui, value: impl Into<String>) {
+        handles::write(ui, self.id, "on_pointer_enter_within", Into::<String>::into(value))
+    }
+    pub fn on_pointer_leave_within(self, ui: &Ui) -> String {
+        handles::text(ui, handles::read(ui, self.id, "on_pointer_leave_within"))
+    }
+    pub fn set_on_pointer_leave_within(self, ui: &mut Ui, value: impl Into<String>) {
+        handles::write(ui, self.id, "on_pointer_leave_within", Into::<String>::into(value))
     }
     pub fn on_wheel(self, ui: &Ui) -> String {
         handles::text(ui, handles::read(ui, self.id, "on_wheel"))
@@ -922,6 +994,32 @@ impl Memo {
     pub fn highlights(self, ui: &mut Ui) -> Result<Vec<TextRange>, String> {
         let v = handles::try_call(ui, self.id, "highlights", &[])?;
         Ok(v.to_str().ok().and_then(|t| aylis::json::serde_json::from_str::<aylis::json::serde_json::Value>(t).ok()).and_then(|j| j.as_array().map(|a| a.iter().map(TextRange::from_json).collect())).unwrap_or_default())
+    }
+    pub fn set_line_colors(self, ui: &mut Ui, lines: Vec<LineColor>) -> Result<(), String> {
+        handles::try_call(ui, self.id, "set_line_colors", &[PropValue::String(LineColor::list_text(&lines))]).map(|_| ())
+    }
+    pub fn line_colors(self, ui: &mut Ui) -> Result<Vec<LineColor>, String> {
+        let v = handles::try_call(ui, self.id, "line_colors", &[])?;
+        Ok(v.to_str().ok().and_then(|t| aylis::json::serde_json::from_str::<aylis::json::serde_json::Value>(t).ok()).and_then(|j| j.as_array().map(|a| a.iter().map(LineColor::from_json).collect())).unwrap_or_default())
+    }
+    pub fn set_text_styles(self, ui: &mut Ui, styles: Vec<TextStyleRange>) -> Result<(), String> {
+        handles::try_call(ui, self.id, "set_text_styles", &[PropValue::String(TextStyleRange::list_text(&styles))]).map(|_| ())
+    }
+    pub fn text_styles(self, ui: &mut Ui) -> Result<Vec<TextStyleRange>, String> {
+        let v = handles::try_call(ui, self.id, "text_styles", &[])?;
+        Ok(v.to_str().ok().and_then(|t| aylis::json::serde_json::from_str::<aylis::json::serde_json::Value>(t).ok()).and_then(|j| j.as_array().map(|a| a.iter().map(TextStyleRange::from_json).collect())).unwrap_or_default())
+    }
+    pub fn char_rect(self, ui: &mut Ui, index: i64) -> Result<aylis::prelude::Bounds, String> {
+        let v = handles::try_call(ui, self.id, "char_rect", &[index.into()])?;
+        Ok(v.to_bounds().unwrap_or_default())
+    }
+    pub fn text_rects(self, ui: &mut Ui, start: i64, end: i64) -> Result<Vec<TextRect>, String> {
+        let v = handles::try_call(ui, self.id, "text_rects", &[start.into(), end.into()])?;
+        Ok(v.to_str().ok().and_then(|t| aylis::json::serde_json::from_str::<aylis::json::serde_json::Value>(t).ok()).and_then(|j| j.as_array().map(|a| a.iter().map(TextRect::from_json).collect())).unwrap_or_default())
+    }
+    pub fn index_at_point(self, ui: &mut Ui, x: f64, y: f64) -> Result<i64, String> {
+        let v = handles::try_call(ui, self.id, "index_at_point", &[x.into(), y.into()])?;
+        Ok(v.to_i64().unwrap_or_default())
     }
     pub fn undo(self, ui: &mut Ui) -> Result<bool, String> {
         let v = handles::try_call(ui, self.id, "undo", &[])?;

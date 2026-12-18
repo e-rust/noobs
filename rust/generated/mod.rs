@@ -184,6 +184,7 @@ pub fn register(ui: &mut Ui) {
     ui.register_handler("frmPlayer.player_captions", aylis::prelude::instances::form_handler(FrmPlayer::player_captions));
     ui.register_handler("frmPlayer.player_speed", aylis::prelude::instances::form_handler(FrmPlayer::player_speed));
     ui.register_handler("frmPlayer.player_mute", aylis::prelude::instances::form_handler(FrmPlayer::player_mute));
+    ui.register_handler("frmPlayer.player_scrub", aylis::prelude::instances::form_handler(FrmPlayer::player_scrub));
     ui.register_handler("frmPlayer.player_seek", aylis::prelude::instances::form_handler(FrmPlayer::player_seek));
     ui.register_handler("frmPlayer.player_volume", aylis::prelude::instances::form_handler(FrmPlayer::player_volume));
     ui.register_handler("frmPlayer.player_transcript", aylis::prelude::instances::form_handler(FrmPlayer::player_transcript));

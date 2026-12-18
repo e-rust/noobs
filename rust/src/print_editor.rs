@@ -585,8 +585,8 @@ fn room(size: (f32, f32)) -> RectF {
 }
 
 /// O maior zoom da edição: um pixel da imagem num pixel da tela.
-fn real_scale() -> f32 {
-    1.0 / crate::app_player::window_scale()
+fn real_scale(ui: &Ui) -> f32 {
+    1.0 / crate::app_player::window_scale(ui)
 }
 
 /// O editor dentro do form `parent` (a janela do NoOBS), por cima de tudo, com o print salvo
@@ -602,7 +602,7 @@ fn open_edit(ui: &mut Ui, parent: ComponentId, rgba: Vec<u8>, w: i32, h: i32) ->
     let size = ui.bounds(form).map_or((1280.0, 720.0), |b| (b.width, b.height));
     attach(ui, &f, (0, 0), size, 1.0);
     read_text(rgba.clone(), w, h);
-    let edit = Edit::fit(w, h, room(size), real_scale());
+    let edit = Edit::fit(w, h, room(size), real_scale(ui));
     if let Some(v) = ui.get_mut::<ImageView>(f.imgShotEdit.id) {
         v.set_picture(Some(aylis::prelude::Image::rgba(w as u32, h as u32, rgba)));
     }
@@ -633,7 +633,7 @@ fn place_image(ui: &mut Ui, edit: Edit) {
 fn refit(ui: &mut Ui) {
     let Some((form, old, before)) = with(|s| Some((s.form?, s.edit?, s.size))) else { return };
     let Some(size) = ui.bounds(form).map(|b| (b.width, b.height)).filter(|s| *s != before && s.0 > 0.0 && s.1 > 0.0) else { return };
-    let new = Edit::fit(old.w, old.h, room(size), real_scale());
+    let new = Edit::fit(old.w, old.h, room(size), real_scale(ui));
     let f = new.scale / old.scale;
     let (dx, dy) = (new.rect.x - old.rect.x * f, new.rect.y - old.rect.y * f);
     let texts = with(|s| {

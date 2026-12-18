@@ -88,13 +88,13 @@ fn stage(ui: &mut Ui) -> (f64, f64) {
 }
 
 /// O tamanho real: um pixel da imagem num pixel da tela.
-fn real_k() -> f64 {
-    1.0 / f64::from(crate::app_player::window_scale())
+fn real_k(ui: &Ui) -> f64 {
+    1.0 / f64::from(crate::app_player::window_scale(ui))
 }
 
-/// Ajustada à tela, sem ampliar um print menor que ela.
-fn fit_k(stage: (f64, f64), size: (f64, f64)) -> f64 {
-    (stage.0 / size.0).min(stage.1 / size.1).min(real_k())
+/// Ajustada à tela, sem ampliar um print menor que ela (`real`, o [`real_k`]).
+fn fit_k(stage: (f64, f64), size: (f64, f64), real: f64) -> f64 {
+    (stage.0 / size.0).min(stage.1 / size.1).min(real)
 }
 
 /// Centraliza no eixo em que a imagem cabe; no outro, não deixa sobrar borda.
@@ -107,10 +107,11 @@ fn clamp(st: &mut State, stage: (f64, f64)) {
 /// Põe a imagem onde o estado diz e atualiza o zoom e o cursor.
 fn place(ui: &mut Ui) {
     let stage = stage(ui);
+    let real = real_k(ui);
     let (pos, w, h, pct, bigger) = with(|st| {
         clamp(st, stage);
         let (w, h) = (st.size.0 * st.k, st.size.1 * st.k);
-        (st.pos, w, h, (st.k / real_k() * 100.0).round(), w > stage.0 + 0.5 || h > stage.1 + 0.5)
+        (st.pos, w, h, (st.k / real * 100.0).round(), w > stage.0 + 0.5 || h > stage.1 + 0.5)
     });
     let Some(frm) = FrmViewer::components(ui) else { return };
     if let Some(cb) = ui.control_mut(frm.imgView.id) {
@@ -125,8 +126,9 @@ fn place(ui: &mut Ui) {
 /// Ajustada à tela (o "Ajustar", o 0).
 pub fn fit(ui: &mut Ui) {
     let stage = stage(ui);
+    let real = real_k(ui);
     with(|st| {
-        st.k = fit_k(stage, st.size);
+        st.k = fit_k(stage, st.size, real);
         st.fitted = true;
     });
     place(ui);
@@ -135,9 +137,10 @@ pub fn fit(ui: &mut Ui) {
 /// O zoom `k`, mantendo parado o ponto `at` do palco (sem ele, o centro).
 fn zoom_to(ui: &mut Ui, k: f64, at: Option<(f64, f64)>) {
     let stage = stage(ui);
+    let real = real_k(ui);
     with(|st| {
-        let low = fit_k(stage, st.size);
-        let k = k.clamp(low, real_k() * ZOOM_MAX);
+        let low = fit_k(stage, st.size, real);
+        let k = k.clamp(low, real * ZOOM_MAX);
         let (cx, cy) = at.unwrap_or((stage.0 / 2.0, stage.1 / 2.0));
         let (px, py) = ((cx - st.pos.0) / st.k, (cy - st.pos.1) / st.k);
         st.pos = (cx - px * k, cy - py * k);
@@ -156,10 +159,11 @@ fn zoom_by(ui: &mut Ui, factor: f64, at: Option<(f64, f64)>) {
 /// tamanho real de volta para o ajustado.
 fn toggle_real(ui: &mut Ui) {
     let (k, at) = with(|st| (st.k, st.pointer));
-    if (k - real_k()).abs() < 1e-9 {
+    let real = real_k(ui);
+    if (k - real).abs() < 1e-9 {
         fit(ui);
     } else {
-        zoom_to(ui, real_k(), at);
+        zoom_to(ui, real, at);
     }
 }
 
@@ -301,7 +305,7 @@ pub fn key(ui: &mut Ui, k: &KeyEvent) -> bool {
         Key::Right => step(ui, 1),
         Key::Char('e') | Key::Char('E') if plain => edit(),
         Key::Char('0') if plain => fit(ui),
-        Key::Char('1') if plain => zoom_to(ui, real_k(), None),
+        Key::Char('1') if plain => zoom_to(ui, real_k(ui), None),
         Key::Char('+') | Key::Char('=') => zoom_by(ui, STEP, None),
         Key::Char('-') => zoom_by(ui, 1.0 / STEP, None),
         _ => return false,
@@ -348,7 +352,7 @@ pub fn setup(ui: &mut Ui) {
     ui.on(frm.btnViewCopy.id, "on_click", |_, _, _| copy());
     ui.on(frm.btnViewEdit.id, "on_click", |_, _, _| edit());
     ui.on(frm.btnViewFit.id, "on_click", |ui, _, _| fit(ui));
-    ui.on(frm.btnViewZoom.id, "on_click", |ui, _, _| zoom_to(ui, real_k(), None));
+    ui.on(frm.btnViewZoom.id, "on_click", |ui, _, _| zoom_to(ui, real_k(ui), None));
     ui.on(frm.btnViewIn.id, "on_click", |ui, _, _| zoom_by(ui, STEP, None));
     ui.on(frm.btnViewOut.id, "on_click", |ui, _, _| zoom_by(ui, 1.0 / STEP, None));
     let stage_id = frm.lyViewStage.id;

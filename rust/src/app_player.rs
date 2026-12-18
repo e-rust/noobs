@@ -103,6 +103,10 @@ struct State {
     speed_open: bool,
     /// Quando começou o pulso de pausa (anda no `tmrFlash`).
     flash: Option<Instant>,
+    /// A posição que o usuário pôs na barra (clicando ou arrastando) e, depois de soltar,
+    /// quando o player foi buscar lá. Enquanto houver, o `tick` não põe a posição do vídeo
+    /// na barra: a busca sai de onde ela ficou, e o polegar não volta enquanto o vídeo chega.
+    scrub: Option<(f64, Option<Instant>)>,
 }
 
 thread_local! {
@@ -123,13 +127,10 @@ fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
     ST.with(|s| f(&mut s.borrow_mut()))
 }
 
-/// A escala da janela (DPI / 96): o motor trabalha em pixels físicos.
-pub(crate) fn window_scale() -> f32 {
-    use windows::Win32::Foundation::HWND;
-    use windows::Win32::UI::HiDpi::GetDpiForWindow;
-    let Some(h) = main_form().and_then(aylis::platform::win::hwnd) else { return 1.0 };
-    let dpi = unsafe { GetDpiForWindow(HWND(h as *mut _)) };
-    if dpi == 0 { 1.0 } else { dpi as f32 / 96.0 }
+/// A escala da janela (DPI / 96), a que o Aylis guarda do form principal: o motor
+/// trabalha em pixels físicos. Sem janela ainda, 1.
+pub(crate) fn window_scale(ui: &Ui) -> f32 {
+    main_form().map_or(1.0, |f| ui.form_scale(f))
 }
 
 /// `mm:ss` ou `h:mm:ss`.
@@ -288,14 +289,16 @@ pub fn open(ui: &mut Ui, id: &str) {
         w.set_peaks(Vec::new());
         w.position = 0.0;
     }
+    with(|st| st.scrub = None);
     ui.layout();
     fit_bar(ui);
     let stage = FrmPlayer::components(ui).map(|frm| frm.frmVideo.id).and_then(|id| ui.bounds(id)).map_or((1280.0, 720.0), |b| (b.width, b.height));
     let captions = config::get_config_bool("playerCaptions", false);
+    let scale = window_scale(ui);
     let view = with(|st| {
         st.id = id.to_owned();
         st.stage = stage;
-        st.scale = window_scale();
+        st.scale = scale;
         st.zoom = 1.0;
         st.pan = (0.0, 0.0);
         // Volume geral volta a 100 % em toda abertura.
@@ -501,17 +504,18 @@ fn set_controls_visible(ui: &mut Ui, on: bool) {
 
 /// Barra, tempo e relógio a ~30 Hz.
 fn tick(ui: &mut Ui) {
-    let (pos, dur, clock, playing, idle_due, hold) = with(|st| {
+    let (pos, bar_pos, dur, clock, playing, idle_due, hold) = with(|st| {
         let pos = st.pb.as_ref().map_or(0.0, |p| p.shared.position());
         let dur = st.pb.as_ref().map_or(st.duration, |p| p.shared.duration().max(st.duration));
         let due = st.last_activity.is_some_and(|t| t.elapsed() >= Duration::from_millis(IDLE_MS));
-        (pos, dur, st.start_clock, st.playing, due, !st.side.is_empty() || st.speed_open)
+        let bar_pos = bar_position(st, pos);
+        (pos, bar_pos, dur, st.start_clock, st.playing, due, !st.side.is_empty() || st.speed_open)
     });
     let hold = hold || FrmPlayer::components(ui).is_some_and(|frm| hover_in(ui, &[frm.pnlPlayerBar.id, frm.pnlPlayerHead.id, frm.lyVolPop.id, frm.lyCcPop.id]));
     sync_popups(ui);
     if let Some(w) = FrmPlayer::components(ui).map(|frm| frm.wavPlayer.id).and_then(|id| ui.get_mut::<Waveform>(id)) {
         w.duration = dur.max(0.001);
-        w.position = pos;
+        w.position = bar_pos;
     }
     if let Some(frm) = FrmPlayer::components(ui) {
         frm.lblPlayerTime.set_text(ui, format!("{} / {}", fmt_time(pos), fmt_time(dur)));
@@ -552,7 +556,7 @@ fn render_waveform(ui: &mut Ui) {
         return;
     }
     let width = FrmPlayer::components(ui).map(|frm| frm.wavPlayer.id).and_then(|w| ui.bounds(w)).map_or(600.0, |b| b.width);
-    let bars = ((width * window_scale() / 2.0) as usize).clamp(1, peaks.len());
+    let bars = ((width * window_scale(ui) / 2.0) as usize).clamp(1, peaks.len());
     let agg: Vec<f32> = (0..bars)
         .map(|i| {
             let a = i * peaks.len() / bars;
@@ -588,13 +592,34 @@ pub fn toggle_play(ui: &mut Ui) {
     }
 }
 
+/// A barra mudou sob o mouse, antes de soltar: segura a posição dela.
+pub fn scrub(_ui: &mut Ui, t: f64) {
+    with(|st| st.scrub = Some((t, None)));
+}
+
+/// Soltou a barra (ou andou nela pelo teclado): busca e segura o polegar ali até o vídeo chegar.
 pub fn seek_to(_ui: &mut Ui, t: f64) {
     with(|st| {
         if let Some(pb) = &st.pb {
             let d = pb.shared.duration().max(st.duration);
-            pb.seek(t.clamp(0.0, d));
+            let t = t.clamp(0.0, d);
+            pb.seek(t);
+            st.scrub = Some((t, Some(Instant::now())));
         }
     });
+}
+
+/// A posição a mostrar na barra: a do usuário enquanto ele mexe nela ou o vídeo não chegou
+/// lá (até 1,5 s depois de soltar); senão, a do vídeo.
+fn bar_position(st: &mut State, pos: f64) -> f64 {
+    match st.scrub {
+        Some((t, Some(since))) if (pos - t).abs() < 0.5 || since.elapsed() >= Duration::from_millis(1500) => {
+            st.scrub = None;
+            pos
+        }
+        Some((t, _)) => t,
+        None => pos,
+    }
 }
 
 fn seek_by(delta: f64) {
@@ -800,11 +825,12 @@ fn fit_bar(ui: &mut Ui) {
 pub fn stage_resized(ui: &mut Ui) {
     fit_bar(ui);
     let Some(b) = FrmPlayer::components(ui).map(|frm| frm.frmVideo.id).and_then(|id| ui.bounds(id)) else { return };
+    let scale = window_scale(ui);
     let changed = with(|st| {
         let new = (b.width, b.height);
         let changed = st.stage != new;
         st.stage = new;
-        st.scale = window_scale();
+        st.scale = scale;
         clamp_pan(st);
         changed && !st.id.is_empty()
     });
@@ -2176,6 +2202,24 @@ mod tests {
         // O menu continua marcando a preferência, com ou sem fala.
         lit(ui, true, Some(sample_transcript(0)), "");
         assert_eq!(frm.lblCcCheck1.text(ui), "✓");
+    }
+
+    /// O clique na barra não volta ao ponto do vídeo: enquanto o usuário mexe, a barra fica
+    /// onde ele pôs; soltou, fica lá até o vídeo chegar (ou passar o tempo) e volta a seguir.
+    #[test]
+    fn the_seek_bar_holds_where_the_user_put_it() {
+        let mut st = State::default();
+        assert_eq!(bar_position(&mut st, 12.0), 12.0, "sem mexer, a do vídeo");
+        st.scrub = Some((80.0, None));
+        assert_eq!(bar_position(&mut st, 12.0), 80.0, "apertado: a do usuário");
+        assert_eq!(bar_position(&mut st, 12.1), 80.0, "o vídeo andando não a puxa de volta");
+        st.scrub = Some((80.0, Some(Instant::now())));
+        assert_eq!(bar_position(&mut st, 12.2), 80.0, "soltou: espera o vídeo chegar");
+        assert_eq!(bar_position(&mut st, 80.1), 80.1, "chegou: segue o vídeo");
+        assert!(st.scrub.is_none());
+        st.scrub = Some((80.0, Some(Instant::now() - Duration::from_secs(2))));
+        assert_eq!(bar_position(&mut st, 12.3), 12.3, "a busca não chegou em 1,5 s: segue o vídeo");
+        assert!(st.scrub.is_none());
     }
 
     #[test]

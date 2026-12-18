@@ -232,11 +232,12 @@ pub fn open_for(ui: &mut Ui, rec: &str) {
         return;
     }
     close_engine(ui);
+    let scale = crate::app_player::window_scale(ui);
     with(|st| {
         let enc = std::mem::take(&mut st.encoders);
         let next = fresh(rec, enc, st);
         *st = next;
-        st.scale = crate::app_player::window_scale();
+        st.scale = scale;
     });
     crate::app_view::show_form(ui, FrmExport::components(ui).map(|frm| frm.form), true);
     build(ui);

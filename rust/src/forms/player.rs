@@ -71,6 +71,14 @@ impl FrmPlayer {
         crate::app_player::toggle_mute(ui);
     }
 
+    /// A barra mudou sob o mouse (clique ou arrasto, antes de soltar).
+    pub fn player_scrub(&mut self, ui: &mut Ui, sender: ComponentId, args: &EventArgs) {
+        let _ = (&sender, &args);
+        if let EventArgs::Value(v) = args {
+            crate::app_player::scrub(ui, v.to_f64().unwrap_or(0.0));
+        }
+    }
+
     pub fn player_seek(&mut self, ui: &mut Ui, sender: ComponentId, args: &EventArgs) {
         let _ = (&sender, &args);
         if let EventArgs::Value(v) = args {
