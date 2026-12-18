@@ -28,12 +28,9 @@ fn match_locale(locale: &str) -> &'static str {
     LANGUAGES.iter().find(|(c, ..)| c.split('-').next().unwrap_or("").eq_ignore_ascii_case(&prefix)).map_or(DEFAULT_LANGUAGE, |(c, ..)| c)
 }
 
-/// Locale do Windows (`GetUserDefaultLocaleName`), ex.: `pt-BR`.
+/// O idioma preferido do usuário no sistema, pelo Aylis (ex.: `pt-BR`).
 fn system_locale() -> String {
-    use windows::Win32::Globalization::GetUserDefaultLocaleName;
-    let mut buf = [0u16; 85]; // LOCALE_NAME_MAX_LENGTH
-    let n = unsafe { GetUserDefaultLocaleName(&mut buf) };
-    if n > 1 { String::from_utf16_lossy(&buf[..(n as usize - 1)]) } else { DEFAULT_LANGUAGE.to_owned() }
+    aylis::project::i18n::user_languages().into_iter().next().unwrap_or_else(|| DEFAULT_LANGUAGE.to_owned())
 }
 
 /// Escolhe o idioma (`language` do config; vazio = o do Windows) e carrega as traduções do

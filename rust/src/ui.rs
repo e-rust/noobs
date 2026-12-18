@@ -23,7 +23,6 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 use windows::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, SetFocus, UnregisterHotKey, HOT_KEY_MODIFIERS};
-use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use aylis::prelude::{ComponentId, Ui, WindowCommand};
@@ -145,20 +144,12 @@ fn visible_hwnd() -> Option<HWND> {
     aylis::platform::win::hwnd(form).map(|h| HWND(h as *mut _))
 }
 
-/// Dono de diálogos e caixas de mensagem: a janela visível, senão a oculta.
-/// De qualquer thread.
-pub fn main_window() -> HWND {
-    match VISIBLE_HWND.load(Ordering::SeqCst) {
-        0 => host_window(),
-        h => HWND(h as *mut _),
-    }
-}
-
 // ---------------------------------------------------------------------------
 // API pública usada pelo bridge
 // ---------------------------------------------------------------------------
 
-/// Abre URL no navegador padrão (o chamador já filtrou o esquema).
+/// Abre a URL no navegador padrão, ou a pasta no Explorer, pelo `AppLink` do Aylis (o
+/// chamador já filtrou o esquema). Roda na thread da tela.
 pub fn shell_open(url: &str) {
     // Teste: não abre navegador/Explorer de verdade.
     #[cfg(test)]
@@ -167,8 +158,13 @@ pub fn shell_open(url: &str) {
         return;
     }
     #[allow(unreachable_code)]
-    unsafe {
-        ShellExecuteW(None, w!("open"), &HSTRING::from(url), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
+    {
+        let url = url.to_owned();
+        with_ui(move |ui| {
+            if let Err(e) = aylis::prelude::AppLink::open_url(ui, &url) {
+                log!("Abrir: {e}");
+            }
+        });
     }
 }
 
