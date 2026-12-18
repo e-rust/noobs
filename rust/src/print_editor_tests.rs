@@ -124,6 +124,10 @@ impl Ed {
         self.h.press_with(KeyEvent { key: Key::Char(c), modifiers: Modifiers { ctrl: true, ..Default::default() }, ..Default::default() });
     }
 
+    fn ctrl_shift(&mut self, c: char) {
+        self.h.press_with(KeyEvent { key: Key::Char(c), modifiers: Modifiers { ctrl: true, shift: true, ..Default::default() }, ..Default::default() });
+    }
+
     /// Clica no botão `b` da barra (as cores e a faixa de matizes: abre o seletor antes).
     fn button(&mut self, b: ShotButton) {
         if matches!(b, ShotButton::Color(_) | ShotButton::Hue) && !with(|s| s.picker) {
@@ -927,4 +931,87 @@ fn ponteiro_do_mouse() {
     with(|s| *s = State::default());
     with(reset);
     assert_eq!(with(|s| (s.tool, s.pointer_kind, s.pointer_size, s.pointer_angle, s.pointer_own)), (Some(Tool::Pointer), CursorKind::Arrow, 32.0, 0.0, false));
+}
+
+/// O texto do print (o OCR): enquanto lê, o Ctrl+Shift+C só avisa; lido, copia o da área e
+/// fecha o editor (sem botão na barra). A ferramenta de texto seleciona arrastando, o Ctrl+C copia a seleção (sem
+/// fechar) e o Ctrl+A seleciona tudo da área; a seleção não vai para a imagem.
+#[test]
+fn copia_o_texto_do_print() {
+    let _t = crate::testkit::begin();
+    let mut e = Ed::open();
+    assert_eq!(with(|s| s.ocr.clone()), Ocr::Reading, "lê ao abrir");
+    e.drag((100.0, 100.0), (700.0, 400.0));
+    e.ctrl_shift('C');
+    assert!(with(|s| s.notice.is_some()), "ainda lendo: avisa");
+    assert!(take_done().is_empty(), "o editor continua aberto");
+
+    let w = |text: &str, x: f32, y: f32, line: usize| crate::ocr::Word { text: text.into(), x, y, w: 60.0, h: 20.0, line };
+    let words = vec![
+        w("fora", 10.0, 10.0, 0),
+        w("Primeira", 120.0, 150.0, 1),
+        w("linha", 200.0, 150.0, 1),
+        w("segunda", 120.0, 200.0, 2),
+        w("linha", 200.0, 200.0, 2),
+        w("terceira", 120.0, 250.0, 3),
+    ];
+    set_words(&mut e.h.ui, words.clone());
+    e.h.settle();
+    e.ctrl_shift('C');
+    assert_eq!(aylis::core::clipboard::text(&mut e.h.ui).as_deref(), Some("Primeira linha\nsegunda linha\nterceira"), "a palavra fora da área não entra");
+    assert!(matches!(take_done().as_slice(), [None]), "o texto todo copiado fecha o editor");
+    assert!(!with(|s| s.open));
+
+    // A ferramenta de texto: arrastar de "linha" (1ª) até "segunda".
+    let mut e = Ed::open();
+    e.drag((100.0, 100.0), (700.0, 400.0));
+    set_words(&mut e.h.ui, words);
+    e.h.settle();
+    e.button(ShotButton::Tool(Tool::Ocr));
+    e.drag((225.0, 160.0), (140.0, 205.0));
+    assert_eq!(with(|s| s.text_sel), Some((2, 3)));
+    e.ctrl('c');
+    assert_eq!(aylis::core::clipboard::text(&mut e.h.ui).as_deref(), Some("linha\nsegunda"));
+    assert!(take_done().is_empty(), "o Ctrl+C com texto selecionado não fecha");
+
+    e.ctrl('a');
+    assert_eq!(with(|s| s.text_sel), Some((1, 5)));
+
+    // Outra ferramenta: a seleção some; o Ctrl+C volta a copiar a imagem.
+    e.button(ShotButton::Tool(Tool::Arrow));
+    assert_eq!(with(|s| s.text_sel), None);
+    e.ctrl('c');
+    let d = take_done().pop().flatten().expect("a imagem copiada");
+    assert_eq!(d.action, ShotAction::Copy);
+    assert_eq!(px(&d, 150, 70), (GRAY, GRAY, GRAY), "nada do texto no print");
+
+    // O OCR de verdade: um texto escrito no print, na imagem que sai, volta como texto (sem
+    // idioma de reconhecimento no Windows, o motivo).
+    let mut e = Ed::open();
+    e.drag((50.0, 50.0), (1150.0, 400.0));
+    e.button(ShotButton::Tool(Tool::Text));
+    // Preto: o OCR vê em tons de cinza, e o vermelho some no cinza do print de teste.
+    e.button(ShotButton::Color(5));
+    e.click(100.0, 150.0);
+    for _ in 0..10 {
+        e.wheel(4);
+    }
+    e.h.type_text("NoOBS copia texto");
+    e.key(Key::Enter);
+    e.button(ShotButton::Copy);
+    let d = take_done().pop().flatten().expect("a imagem com o texto");
+    match crate::ocr::recognize(&d.rgba, d.area.w as u32, d.area.h as u32) {
+        Ok((words, lang)) => {
+            let text = crate::ocr::text_of(&words);
+            assert!(text.to_lowercase().contains("copia texto"), "o OCR ({lang}) leu {text:?}");
+        }
+        Err(why) => eprintln!("sem OCR neste Windows: {why}"),
+    }
+
+    // Sem OCR no Windows: o motivo na dica.
+    let mut e = Ed::open();
+    e.drag((100.0, 100.0), (700.0, 400.0));
+    with(|s| s.ocr = Ocr::Failed("nenhum idioma".into()));
+    e.ctrl_shift('C');
+    assert!(with(|s| s.notice.as_ref().is_some_and(|(n, _)| n.contains("nenhum idioma"))));
 }

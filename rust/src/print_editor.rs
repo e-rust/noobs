@@ -91,10 +91,12 @@ enum Tool {
     Text,
     /// Um ponteiro do mouse ([`crate::pointer`]): segue o mouse e o clique o põe.
     Pointer,
+    /// Selecionar o texto do print (o do OCR) arrastando por cima, como numa página.
+    Ocr,
 }
 
 /// As ferramentas, na ordem da barra.
-const TOOLS: [Tool; 7] = [Tool::Pen, Tool::Line, Tool::Arrow, Tool::Rect, Tool::Marker, Tool::Text, Tool::Pointer];
+const TOOLS: [Tool; 8] = [Tool::Pen, Tool::Line, Tool::Arrow, Tool::Rect, Tool::Marker, Tool::Text, Tool::Pointer, Tool::Ocr];
 
 impl Tool {
     fn freehand(self) -> bool {
@@ -110,6 +112,7 @@ impl Tool {
             Tool::Marker => "shot-marker",
             Tool::Text => "shot-text",
             Tool::Pointer => "shot-pointer",
+            Tool::Ocr => "shot-select-text",
         }
     }
 
@@ -122,12 +125,14 @@ impl Tool {
             Tool::Marker => "marker",
             Tool::Text => "text",
             Tool::Pointer => "pointer",
+            Tool::Ocr => "ocr",
         }
     }
 }
 
 /// Os ícones da barra (traço, grade 24).
-const ICONS: [(&str, &str); 16] = [
+const ICONS: [(&str, &str); 17] = [
+    ("shot-select-text", "M5 3a2 2 0 0 0-2 2 M19 3a2 2 0 0 1 2 2 M21 19a2 2 0 0 1-2 2 M5 21a2 2 0 0 1-2-2 M9 3h1 M9 21h1 M14 3h1 M14 21h1 M3 9v1 M21 9v1 M3 14v1 M21 14v1 M7 8h10 M7 12h10 M7 16h6"),
     ("shot-save-copy", "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z M14 2v6h6 M12 12v6 M9 15h6"),
     ("shot-pen", "M21.17 6.81a2.82 2.82 0 0 0-3.99-3.99L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.62l4.35-1.32a2 2 0 0 0 .83-.5z"),
     ("shot-line", "M5 19L19 5"),
@@ -332,8 +337,32 @@ enum Item {
     Text(TextMark),
 }
 
+/// O texto do print ([`crate::ocr`]), lido numa thread quando o editor abre.
+#[derive(Debug, Clone, Default, PartialEq)]
+enum Ocr {
+    #[default]
+    Off,
+    Reading,
+    /// As palavras, em pixels da imagem (no print da tela, as mesmas unidades do form).
+    Done(Vec<crate::ocr::Word>),
+    /// Sem OCR: o motivo.
+    Failed(String),
+}
+
+/// A leitura de agora: a resposta de uma anterior (de um print já fechado) não vale.
+static OCR_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
 #[derive(Default)]
 struct State {
+    ocr: Ocr,
+    ocr_gen: u64,
+    /// As palavras selecionadas com a ferramenta de texto (índices do [`Ocr::Done`], de um a
+    /// outro na ordem de leitura) e a de onde o arrasto saiu.
+    text_sel: Option<(usize, usize)>,
+    text_anchor: Option<usize>,
+    /// O aviso no lugar da dica do "Copiar texto" (copiado, nada para copiar) e quando
+    /// apareceu.
+    notice: Option<(String, std::time::Instant)>,
     /// O editor aberto (do atalho até fechar; o form nasce na fila da interface).
     open: bool,
     on_shot: Option<OnShot>,
@@ -572,6 +601,7 @@ fn open_edit(ui: &mut Ui, parent: ComponentId, rgba: Vec<u8>, w: i32, h: i32) ->
     ui.layout();
     let size = ui.bounds(form).map_or((1280.0, 720.0), |b| (b.width, b.height));
     attach(ui, &f, (0, 0), size, 1.0);
+    read_text(rgba.clone(), w, h);
     let edit = Edit::fit(w, h, room(size), real_scale());
     if let Some(v) = ui.get_mut::<ImageView>(f.imgShotEdit.id) {
         v.set_picture(Some(aylis::prelude::Image::rgba(w as u32, h as u32, rgba)));
@@ -685,10 +715,12 @@ fn open(ui: &mut Ui, rgba: Vec<u8>, w: i32, h: i32, origin: (i32, i32), k: f32, 
     if let Some(cb) = ui.control_mut(form) {
         cb.set_size(fw, fh);
     }
+    let for_ocr = rgba.clone();
     if let Some(v) = ui.get_mut::<ImageView>(f.imgShot.id) {
         v.set_picture(Some(aylis::prelude::Image::rgba(w as u32, h as u32, rgba)));
     }
     attach(ui, &f, origin, (fw, fh), k);
+    read_text(for_ocr, w, h);
     // Sem a animação do Windows ao abrir: o `wsShot` do form (`animation` desligado) vale ao
     // criar a janela, antes de ela aparecer; o editor aparece na hora sobre a tela congelada.
     // Sem dona: com o `show`, o Aylis faz a janela do print ser possuída pela do form aberto
@@ -748,6 +780,10 @@ fn reset(s: &mut State) {
     s.exporting = false;
     s.esc_down = false;
     s.pointer_at = None;
+    s.ocr = Ocr::Off;
+    s.text_sel = None;
+    s.text_anchor = None;
+    s.notice = None;
     pt::reload_own();
     load_prefs(s);
     if let Some(tool) = s.start_tool.take() {
@@ -808,6 +844,171 @@ fn save_prefs(s: &State) {
 }
 
 // ---------------------------------------------------------------------------
+// O texto do print (OCR)
+// ---------------------------------------------------------------------------
+
+/// Lê o texto de `rgba` (`w`×`h`) numa thread; as palavras chegam em [`ocr_done`].
+fn read_text(rgba: Vec<u8>, w: i32, h: i32) {
+    let generation = OCR_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    with(|s| {
+        s.ocr = Ocr::Reading;
+        s.ocr_gen = generation;
+    });
+    // Nos testes, quem dá as palavras é o teste ([`set_words`]).
+    #[cfg(test)]
+    {
+        let _ = (rgba, w, h);
+        return;
+    }
+    #[allow(unreachable_code)]
+    {
+        let which = WHICH.get();
+        let spawned = std::thread::Builder::new().name("print-ocr".into()).spawn(move || {
+            let t0 = std::time::Instant::now();
+            let out = crate::ocr::recognize(&rgba, w as u32, h as u32);
+            drop(rgba);
+            let ms = t0.elapsed().as_millis();
+            mainthread::queue(move || {
+                crate::app_view::with_ui(move |ui| at(which, || ocr_done(ui, generation, out, ms)));
+            });
+        });
+        if let Err(e) = spawned {
+            with(|s| s.ocr = Ocr::Failed(e.to_string()));
+        }
+    }
+}
+
+/// O OCR terminou: as palavras (ou o motivo) ficam com o editor, se ainda é o mesmo print.
+fn ocr_done(ui: &mut Ui, generation: u64, out: Result<(Vec<crate::ocr::Word>, String), String>, ms: u128) {
+    if !with(|s| s.open && s.ocr_gen == generation) {
+        return;
+    }
+    match out {
+        Ok((words, lang)) => {
+            log!("Print: OCR leu {} palavra(s) em {ms} ms (idioma {lang}).", words.len());
+            set_words(ui, words);
+        }
+        Err(e) => {
+            log!("Print: OCR indisponivel ({e}).");
+            with(|s| s.ocr = Ocr::Failed(e));
+            refresh_bar(ui);
+        }
+    }
+}
+
+/// As palavras do print (pixels da imagem).
+fn set_words(ui: &mut Ui, words: Vec<crate::ocr::Word>) {
+    with(|s| {
+        s.ocr = Ocr::Done(words);
+        s.text_sel = None;
+        s.text_anchor = None;
+    });
+    damage_stage(ui);
+    refresh_bar(ui);
+}
+
+/// A palavra no form: a imagem do print da tela é o form; a de um print salvo está em `edit`.
+fn word_rect(s: &State, w: &crate::ocr::Word) -> RectF {
+    match s.edit {
+        Some(e) => RectF::new(e.rect.x + w.x * e.scale, e.rect.y + w.y * e.scale, w.w * e.scale, w.h * e.scale),
+        None => RectF::new(w.x, w.y, w.w, w.h),
+    }
+}
+
+/// As palavras lidas (vazio enquanto lê ou sem OCR).
+fn words(s: &State) -> &[crate::ocr::Word] {
+    match &s.ocr {
+        Ocr::Done(w) => w,
+        _ => &[],
+    }
+}
+
+/// Os índices das palavras dentro da área (o meio delas).
+fn words_in_area(s: &State) -> Vec<usize> {
+    let Some(sel) = s.sel else { return Vec::new() };
+    words(s).iter().enumerate().filter(|(_, w)| sel.contains(word_rect(s, w).center())).map(|(i, _)| i).collect()
+}
+
+/// A palavra da área sob `p` ou, fora de todas, a mais perto (a distância na vertical pesa
+/// mais: o arrasto escorrega entre as linhas).
+fn word_at(s: &State, p: PointF) -> Option<usize> {
+    let all = words(s);
+    words_in_area(s).into_iter().min_by(|&a, &b| {
+        let d = |i: usize| {
+            let r = word_rect(s, &all[i]);
+            let dx = (r.x - p.x).max(p.x - r.right()).max(0.0);
+            let dy = (r.y - p.y).max(p.y - r.bottom()).max(0.0);
+            dx + 4.0 * dy
+        };
+        d(a).total_cmp(&d(b))
+    })
+}
+
+/// As palavras selecionadas (só as da área).
+fn selected_words(s: &State) -> Vec<usize> {
+    let Some((a, b)) = s.text_sel else { return Vec::new() };
+    words_in_area(s).into_iter().filter(|i| (a..=b).contains(i)).collect()
+}
+
+/// O texto a copiar: o selecionado ou, sem seleção, o da área inteira.
+fn text_to_copy(s: &State) -> String {
+    let mut ids = selected_words(s);
+    if ids.is_empty() {
+        ids = words_in_area(s);
+    }
+    let all = words(s);
+    crate::ocr::text_of(ids.into_iter().map(|i| &all[i]))
+}
+
+/// Copia o texto e avisa na dica do botão. O texto todo da área fecha o editor, como o Copiar
+/// da imagem; um trecho selecionado não (dá para copiar outro em seguida).
+fn copy_text(ui: &mut Ui) {
+    end_typing(ui);
+    let (text, ocr, whole) = with(|s| (text_to_copy(s), s.ocr.clone(), selected_words(s).is_empty()));
+    let notice = match ocr {
+        Ocr::Reading => lang::tr("Ainda lendo o texto do print…"),
+        Ocr::Failed(e) => lang::tr_with("Sem leitura de texto: {{why}}", &[("why", &e)]),
+        Ocr::Off => return,
+        Ocr::Done(_) if text.is_empty() => lang::tr("Nenhum texto na área"),
+        Ocr::Done(_) => {
+            aylis::core::clipboard::set_text(ui, &text);
+            log!("Print: texto copiado ({} caractere(s)){}.", text.chars().count(), if whole { ", editor fechado" } else { "" });
+            if whole {
+                if let Some(cb) = close(ui) {
+                    mainthread::queue(move || cb(None));
+                }
+                crate::app_view::show_toast(&lang::tr("Texto copiado"), &lang::tr("O texto do print está na área de transferência."), false, 0);
+                return;
+            }
+            lang::tr("Texto copiado")
+        }
+    };
+    with(|s| s.notice = Some((notice, std::time::Instant::now())));
+    damage_stage(ui);
+    refresh_bar(ui);
+}
+
+/// O aviso some depois de um tempo, no próximo movimento do mouse.
+fn expire_notice(ui: &mut Ui) {
+    if with(|s| s.notice.as_ref().is_some_and(|(_, t)| t.elapsed().as_millis() > 1500) && s.notice.take().is_some()) {
+        damage_stage(ui);
+    }
+}
+
+/// O arrasto da ferramenta de texto foi até `p`: seleciona da palavra de onde saiu até a de agora.
+fn select_text_to(ui: &mut Ui, p: PointF) {
+    let changed = with(|s| {
+        let anchor = s.text_anchor?;
+        let at = word_at(s, p)?;
+        let new = Some((anchor.min(at), anchor.max(at)));
+        (std::mem::replace(&mut s.text_sel, new) != new).then_some(())
+    });
+    if changed.is_some() {
+        damage_stage(ui);
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Fechar
 // ---------------------------------------------------------------------------
 
@@ -824,6 +1025,10 @@ fn close(ui: &mut Ui) -> Option<OnShot> {
         s.items.clear();
         s.windows.clear();
         s.bar = None;
+        s.ocr = Ocr::Off;
+        s.text_sel = None;
+        s.text_anchor = None;
+        s.notice = None;
         out
     });
     if WHICH.get() == EDIT {
@@ -1055,6 +1260,11 @@ fn tip_key(s: &State, b: ShotButton) -> Option<&'static str> {
         ShotButton::Tool(Tool::Marker) => "Marca-texto",
         ShotButton::Tool(Tool::Text) => "Texto",
         ShotButton::Tool(Tool::Pointer) => "Ponteiro do mouse",
+        // O texto todo não tem botão: o Ctrl+Shift+C, que a dica conta.
+        ShotButton::Tool(Tool::Ocr) => match s.ocr {
+            Ocr::Failed(_) => "Sem leitura de texto neste Windows",
+            _ => "Selecionar texto (Ctrl+Shift+C copia todo o texto)",
+        },
         ShotButton::PointerMenu => "Qual ponteiro",
         ShotButton::Undo => "Desfazer (Ctrl+Z)",
         ShotButton::ColorMenu => "Cor",
@@ -1079,10 +1289,17 @@ fn tip_key(s: &State, b: ShotButton) -> Option<&'static str> {
 /// A dica do botão sob o mouse: o texto e a faixa, centrada nele, em cima da barra (ou
 /// embaixo, sem espaço). Com o seletor aberto, nenhuma (ele fica no caminho).
 fn layout_tip(s: &State) -> Option<(String, RectF)> {
-    let b = s.hover.filter(|_| !s.picker)?;
     let bar = s.bar.as_ref()?;
+    // O aviso da cópia do texto (copiado, nada na área...) vale mais que a dica; fica sobre o
+    // botão de selecionar texto.
+    let (b, text) = match &s.notice {
+        Some((n, _)) => (ShotButton::Tool(Tool::Ocr), n.clone()),
+        None => {
+            let b = s.hover.filter(|_| !s.picker)?;
+            (b, lang::tr(tip_key(s, b)?))
+        }
+    };
     let br = bar.button(b)?;
-    let text = lang::tr(tip_key(s, b)?);
     let k = s.k;
     let (w, h, gap) = (text.chars().count() as f32 * sx(k, 7.0) + 2.0 * sx(k, 8.0), sx(k, 24.0), sx(k, 6.0));
     let x = (br.center().x - w / 2.0).clamp(0.0, (s.size.0 - w).max(0.0));
@@ -1283,6 +1500,21 @@ fn paint_stage(canvas: &mut dyn Canvas, ctx: &PaintCtx<'_>) {
         if let Some(k) = &s.stroke {
             an::draw(canvas, &an::Mark::Stroke(k.clone()));
         }
+        // Com a ferramenta de texto: as palavras lidas num contorno leve, e as selecionadas
+        // em azul (nada disso vai para o print).
+        if s.tool == Some(Tool::Ocr) && s.editing && !s.exporting {
+            let all = words(&s);
+            let chosen = selected_words(&s);
+            let pad = sx(s.k, 2.0);
+            for i in words_in_area(&s) {
+                let r = word_rect(&s, &all[i]).inflate(pad);
+                if chosen.contains(&i) {
+                    canvas.fill_rect(r, sx(s.k, 2.0), &Brush::Solid(Color::rgba(0x33, 0x8C, 0xFF, 110)));
+                } else {
+                    canvas.stroke_rect(r.inflate(-0.5), sx(s.k, 2.0), &aylis::prelude::Stroke::new(Color::rgba(0x33, 0x8C, 0xFF, 120), 1.0));
+                }
+            }
+        }
         // A prévia do Ponteiro, onde o mouse está (o clique a põe; não vai para o print).
         if let Some(p) = preview(&s).filter(|_| !s.exporting) {
             pt::draw(canvas, &p);
@@ -1365,6 +1597,7 @@ fn paint_bar(canvas: &mut dyn Canvas, ctx: &PaintCtx<'_>) {
             let icon = match *b {
                 ShotButton::Tool(t) => Some((t.icon(), if s.tool == Some(t) { GREEN_HOVER } else { ICON })),
                 ShotButton::Undo => Some(("shot-undo", ICON)),
+                // Apagado enquanto lê o texto (ou sem OCR).
                 ShotButton::Copy => Some(("shot-copy", ICON)),
                 ShotButton::SaveOpen => Some((if s.edit.is_some() { "shot-save-copy" } else { "shot-open" }, ICON)),
                 ShotButton::Save => Some(("shot-save", WHITE)),
@@ -1742,6 +1975,11 @@ fn run_button(ui: &mut Ui, b: ShotButton, p: PointF) {
             with(|s| {
                 s.tool = if s.tool == Some(t) { None } else { Some(t) };
                 s.picker = false;
+                // A seleção de texto é da ferramenta de texto: saindo dela, some.
+                if s.tool != Some(Tool::Ocr) {
+                    s.text_sel = None;
+                    s.text_anchor = None;
+                }
             });
             damage_stage(ui);
             refresh_bar(ui);
@@ -1938,6 +2176,18 @@ fn stage_down(ui: &mut Ui, e: &PointerEvent) {
     if editing && sel.is_some_and(|r| r.contains(p)) {
         let (x, y) = (p.x, p.y);
         match tool {
+            // A ferramenta de texto: o arrasto seleciona as palavras do caminho (sem palavras
+            // ainda, nada).
+            Some(Tool::Ocr) => {
+                end_typing(ui);
+                with(|s| {
+                    s.text_anchor = word_at(s, p);
+                    s.text_sel = s.text_anchor.map(|i| (i, i));
+                });
+                damage_stage(ui);
+                refresh_bar(ui);
+                return;
+            }
             Some(Tool::Text) => {
                 end_typing(ui);
                 new_text(ui, p);
@@ -1990,7 +2240,7 @@ fn cursor_at(p: PointF) -> &'static str {
         }
         match (r.contains(p), s.tool) {
             (true, None) => "move",
-            (true, Some(Tool::Text)) => "text",
+            (true, Some(Tool::Text | Tool::Ocr)) => "text",
             // A prévia é o cursor.
             (true, Some(Tool::Pointer)) => "none",
             _ => "crosshair",
@@ -2000,6 +2250,12 @@ fn cursor_at(p: PointF) -> &'static str {
 
 fn stage_move(ui: &mut Ui, e: &PointerEvent) {
     let p = e.position;
+    expire_notice(ui);
+    // Selecionando o texto: até a palavra sob o mouse.
+    if with(|s| s.text_anchor.is_some()) {
+        select_text_to(ui, p);
+        return;
+    }
     // Movendo a área ou puxando uma alça: a barra vai junto.
     if let Some((g, from, r0)) = with(|s| s.adjust) {
         let b = with(|s| limits(s));
@@ -2072,6 +2328,11 @@ fn stage_up(ui: &mut Ui, e: &PointerEvent) {
     }
     let p = e.position;
     if with(|s| s.adjust.take()).is_some() {
+        refresh_bar(ui);
+        return;
+    }
+    if with(|s| s.text_anchor.take()).is_some() {
+        select_text_to(ui, p);
         refresh_bar(ui);
         return;
     }
@@ -2222,7 +2483,18 @@ fn key_down(ui: &mut Ui, k: &KeyEvent) {
         Key::Escape if WHICH.get() == EDIT => cancel(ui),
         Key::Escape => with(|s| s.esc_down = true),
         Key::Enter if editing => finish(ui, if shift { ShotAction::SaveOpen } else { ShotAction::Save }),
+        // O texto: Ctrl+Shift+C sempre; o Ctrl+C, com texto selecionado (sem, é a imagem).
+        Key::Char('c' | 'C') if ctrl && editing && (shift || with(|s| !selected_words(s).is_empty())) => copy_text(ui),
         Key::Char('c') if ctrl && editing => finish(ui, ShotAction::Copy),
+        // Com a ferramenta de texto, Ctrl+A seleciona o texto todo da área.
+        Key::Char('a') if ctrl && editing && tool == Some(Tool::Ocr) => {
+            with(|s| {
+                let ids = words_in_area(s);
+                s.text_sel = ids.first().zip(ids.last()).map(|(a, b)| (*a, *b));
+            });
+            damage_stage(ui);
+            refresh_bar(ui);
+        }
         Key::Char('z') if ctrl => undo(ui),
         _ => return,
     }

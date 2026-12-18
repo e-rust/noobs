@@ -9,7 +9,7 @@ description = "NoOBS: gravador de tela com motor de captura próprio e UI nativa
 # UI nativa: o projeto aylis fica na pasta de cima (`NoOBS.aylisproj`,
 # `forms/`, `themes/`). As features são as que os forms usam; a IDE atualiza a lista a
 # cada "Gerar código".
-aylis = { path = "../.aylis/sdk/crates/aylis", default-features = false, features = [] }
+aylis = { path = "../.aylis/sdk/crates/aylis", default-features = false, features = ["ui"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 libloading = "0.8"
@@ -70,6 +70,13 @@ windows = { version = "0.61", features = [
     "Security_Authorization_AppCapabilityAccess",
     "Graphics_DirectX",
     "Graphics_DirectX_Direct3D11",
+    # O texto do print: o OCR do Windows (`Windows.Media.Ocr`).
+    "Globalization",
+    "Graphics_Imaging",
+    "Media",
+    "Media_Ocr",
+    "Storage",
+    "Storage_Streams",
     "Win32_Graphics_Direct3D",
     "Win32_Media_MediaFoundation",
     "Win32_Graphics_Direct3D_Fxc",

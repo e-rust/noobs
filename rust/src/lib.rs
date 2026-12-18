@@ -90,6 +90,7 @@ modulos! {
     lang,
     numbers_pt,
     local_asr,
+    ocr,
     lock_detector,
     mainthread,
     mic_watch,
