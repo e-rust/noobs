@@ -102,6 +102,8 @@ pub struct FrmMain {
     pub tmrCountdown: FrameTimer,
     pub appEvents: ApplicationEvents,
     pub tstMain: ToastStack,
+    pub scrSystem: Screen,
+    pub trayMain: TrayIcon,
     pub data: super::main::Data,
 }
 
@@ -208,6 +210,8 @@ pub struct FrmMainComponents {
     pub tmrCountdown: FrameTimer,
     pub appEvents: ApplicationEvents,
     pub tstMain: ToastStack,
+    pub scrSystem: Screen,
+    pub trayMain: TrayIcon,
 }
 
 impl std::ops::Deref for FrmMain {
@@ -323,6 +327,8 @@ impl FrmMain {
             tmrCountdown: FrameTimer { id: handles::resolve(ui, root, "tmrCountdown", "FrameTimer", &mut problems) },
             appEvents: ApplicationEvents { id: handles::resolve(ui, root, "appEvents", "ApplicationEvents", &mut problems) },
             tstMain: ToastStack { id: handles::resolve(ui, root, "tstMain", "ToastStack", &mut problems) },
+            scrSystem: Screen { id: handles::resolve(ui, root, "scrSystem", "Screen", &mut problems) },
+            trayMain: TrayIcon { id: handles::resolve(ui, root, "trayMain", "TrayIcon", &mut problems) },
             data: Default::default(),
         };
         if !problems.is_empty() {
@@ -428,6 +434,8 @@ impl FrmMain {
             tmrCountdown: instance.tmrCountdown,
             appEvents: instance.appEvents,
             tstMain: instance.tstMain,
+            scrSystem: instance.scrSystem,
+            trayMain: instance.trayMain,
         }));
         Ok(Box::new(instance))
     }
@@ -742,6 +750,19 @@ impl FrmMain {
         self.find_rectangle(ui.name(sender)?)
     }
 
+    /// O Screen deste form com o nome (`None` se não há um Screen com ele).
+    pub fn find_screen(&self, name: &str) -> Option<Screen> {
+        match name {
+            "scrSystem" => Some(self.scrSystem),
+            _ => None,
+        }
+    }
+
+    /// O Screen que disparou o evento (`None` se o `sender` não é um Screen deste form).
+    pub fn sender_as_screen(&self, ui: &Ui, sender: ComponentId) -> Option<Screen> {
+        self.find_screen(ui.name(sender)?)
+    }
+
     /// O ScreenLayout deste form com o nome (`None` se não há um ScreenLayout com ele).
     pub fn find_screen_layout(&self, name: &str) -> Option<ScreenLayout> {
         match name {
@@ -806,5 +827,18 @@ impl FrmMain {
     /// O ToastStack que disparou o evento (`None` se o `sender` não é um ToastStack deste form).
     pub fn sender_as_toast_stack(&self, ui: &Ui, sender: ComponentId) -> Option<ToastStack> {
         self.find_toast_stack(ui.name(sender)?)
+    }
+
+    /// O TrayIcon deste form com o nome (`None` se não há um TrayIcon com ele).
+    pub fn find_tray_icon(&self, name: &str) -> Option<TrayIcon> {
+        match name {
+            "trayMain" => Some(self.trayMain),
+            _ => None,
+        }
+    }
+
+    /// O TrayIcon que disparou o evento (`None` se o `sender` não é um TrayIcon deste form).
+    pub fn sender_as_tray_icon(&self, ui: &Ui, sender: ComponentId) -> Option<TrayIcon> {
+        self.find_tray_icon(ui.name(sender)?)
     }
 }

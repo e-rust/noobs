@@ -9,7 +9,7 @@ description = "NoOBS: gravador de tela com motor de captura próprio e UI nativa
 # UI nativa: o projeto aylis fica na pasta de cima (`NoOBS.aylisproj`,
 # `forms/`, `themes/`). As features são as que os forms usam; a IDE atualiza a lista a
 # cada "Gerar código".
-aylis = { path = "../.aylis/sdk/crates/aylis", default-features = false, features = ["ui"] }
+aylis = { path = "../.aylis/sdk/crates/aylis", default-features = false, features = ["ocr", "trash", "tray", "ui"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 libloading = "0.8"

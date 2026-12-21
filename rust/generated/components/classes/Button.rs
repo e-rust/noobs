@@ -25,17 +25,17 @@ impl Button {
     pub fn set_text(self, ui: &mut Ui, value: impl Into<String>) {
         handles::write(ui, self.id, "text", Into::<String>::into(value))
     }
-    pub fn icon(self, ui: &Ui) -> String {
-        handles::text(ui, handles::read(ui, self.id, "icon"))
+    pub fn icon(self, ui: &Ui) -> aylis::prelude::IconRef {
+        aylis::prelude::IconRef::from(handles::text(ui, handles::read(ui, self.id, "icon")))
     }
-    pub fn set_icon(self, ui: &mut Ui, value: impl Into<String>) {
-        handles::write(ui, self.id, "icon", Into::<String>::into(value))
+    pub fn set_icon(self, ui: &mut Ui, value: impl Into<aylis::prelude::IconRef>) {
+        handles::write(ui, self.id, "icon", PropValue::String(Into::<aylis::prelude::IconRef>::into(value).into_string()))
     }
-    pub fn checked_icon(self, ui: &Ui) -> String {
-        handles::text(ui, handles::read(ui, self.id, "checked_icon"))
+    pub fn checked_icon(self, ui: &Ui) -> aylis::prelude::IconRef {
+        aylis::prelude::IconRef::from(handles::text(ui, handles::read(ui, self.id, "checked_icon")))
     }
-    pub fn set_checked_icon(self, ui: &mut Ui, value: impl Into<String>) {
-        handles::write(ui, self.id, "checked_icon", Into::<String>::into(value))
+    pub fn set_checked_icon(self, ui: &mut Ui, value: impl Into<aylis::prelude::IconRef>) {
+        handles::write(ui, self.id, "checked_icon", PropValue::String(Into::<aylis::prelude::IconRef>::into(value).into_string()))
     }
     pub fn icon_position(self, ui: &Ui) -> aylis::prelude::IconPosition {
         handles::read_enum::<aylis::prelude::IconPosition>(ui, self.id, "icon_position")

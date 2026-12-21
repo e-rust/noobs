@@ -816,7 +816,10 @@
       {
         "class": "ApplicationEvents",
         "name": "appEvents",
-        "on_appearance_change": "system_theme_changed"
+        "on_second_instance": "app_second_instance",
+        "on_appearance_change": "system_theme_changed",
+        "on_devices_change": "app_devices_change",
+        "on_session_end": "app_session_end"
       },
       {
         "class": "ToastStack",
@@ -825,6 +828,25 @@
         "top": 64,
         "height": 820,
         "anchors": ["top", "right", "bottom"]
+      },
+      {
+        "class": "Screen",
+        "name": "scrSystem",
+        "on_change": "system_monitors_changed",
+        "on_session_change": "system_session_changed"
+      },
+      {
+        "class": "TrayIcon",
+        "name": "trayMain",
+        "icons": "assets/images/icon.png",
+        "hint": "NoOBS",
+        "badge_position": "bottom_right",
+        "visible": false,
+        "tray_uid": 1,
+        "on_click": "tray_click",
+        "on_dbl_click": "tray_click",
+        "on_menu": "tray_menu",
+        "on_context": "tray_context"
       }
     ]
   }

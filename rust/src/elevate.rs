@@ -10,7 +10,7 @@
 //!
 //! O mesmo UIPI ao contrário: janela ELEVADA não recebe mensagens acima de
 //! `WM_USER` de quem não é (clique na bandeja, `TaskbarCreated`, aviso de uma
-//! 2ª instância). [`allow_from_lower_il`] libera essas.
+//! 2ª instância). A bandeja e a instância única são do Aylis, que libera essas.
 //!
 //! O UAC pergunta a cada início com a opção ligada. Até a 0.0.9 uma tarefa agendada com
 //! "privilégios mais altos" abria o NoOBS elevado sem perguntar, mas o Defender marcou o
@@ -20,48 +20,20 @@
 
 use std::os::windows::process::CommandExt;
 
-use windows::core::{w, HSTRING, PCWSTR};
-use windows::Win32::Foundation::{CloseHandle, GetLastError, HANDLE, HWND};
-use windows::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
+use windows::core::{w, PCWSTR};
+use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use windows::Win32::Security::{GetTokenInformation, TOKEN_QUERY};
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
-use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW};
-use windows::Win32::UI::WindowsAndMessaging::{ChangeWindowMessageFilterEx, MSGFLT_ALLOW, SW_SHOWNORMAL};
 
 use crate::{config, log};
 
-/// O processo atual tem token de administrador?
+/// O processo atual roda como administrador? (O Aylis, sem o `Ui`: vale em qualquer thread.)
 pub fn is_process_elevated() -> bool {
-    unsafe {
-        let mut tok = HANDLE::default();
-        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut tok).is_err() {
-            return false;
-        }
-        let mut elev = TOKEN_ELEVATION::default();
-        let mut len = 0u32;
-        let ok = GetTokenInformation(
-            tok,
-            TokenElevation,
-            Some(&mut elev as *mut _ as *mut _),
-            std::mem::size_of::<TOKEN_ELEVATION>() as u32,
-            &mut len,
-        )
-        .is_ok();
-        let _ = CloseHandle(tok);
-        ok && elev.TokenIsElevated != 0
-    }
+    aylis::platform::is_elevated()
 }
 
-/// Argumentos originais (sem o exe), re-entre-aspados quando têm espaço.
-fn original_args() -> String {
-    std::env::args()
-        .skip(1)
-        .map(|a| if a.contains(' ') { format!("\"{a}\"") } else { a })
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-/// Com `runAsAdmin` ligado e sem elevação, reabre elevado e devolve `true`
-/// (quem chamou sai na hora). `false` = seguir normal.
+/// Com `runAsAdmin` ligado e sem elevação, reabre elevado pelo Aylis (o UAC, com os argumentos
+/// de agora) e devolve `true` (quem chamou sai na hora). `false` = seguir normal.
 pub fn relaunch_elevated_if_wanted() -> bool {
     if !config::get_config_bool("runAsAdmin", false) {
         return false;
@@ -70,35 +42,27 @@ pub fn relaunch_elevated_if_wanted() -> bool {
         log::log("Elevate: rodando como administrador.");
         return false;
     }
-    let args_s = original_args();
-    let exe = HSTRING::from(std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default());
-    let args = HSTRING::from(args_s.as_str());
-    let mut info = SHELLEXECUTEINFOW {
-        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
-        fMask: SEE_MASK_NOASYNC,
-        lpVerb: w!("runas"),
-        lpFile: PCWSTR(exe.as_ptr()),
-        lpParameters: PCWSTR(args.as_ptr()),
-        nShow: SW_SHOWNORMAL.0,
-        ..Default::default()
-    };
-    if unsafe { ShellExecuteExW(&mut info) }.is_ok() {
-        log!("Elevate: reaberto como administrador (args=\"{args_s}\"); este processo sai.");
-        true
-    } else {
-        let err = unsafe { GetLastError().0 };
-        log!("Elevate: nao foi possivel elevar (erro {err}) — segue sem administrador.");
-        on_uac_refused(err);
-        false
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match aylis::platform::relaunch_elevated(&args) {
+        Ok(()) => {
+            log!("Elevate: reaberto como administrador (args={args:?}); este processo sai.");
+            true
+        }
+        Err(e) => {
+            log!("Elevate: nao foi possivel elevar ({e}) — segue sem administrador.");
+            on_uac_refused(&e);
+            false
+        }
     }
 }
 
-/// O UAC recusado (1223, `ERROR_CANCELLED`): o usuário disse não, ou não tem a senha de um
-/// administrador (computador de empresa). A opção desliga para não perguntar a cada início;
-/// ele religa em Configurações → Geral. No início com o Windows não: lá o UAC pode ter
-/// expirado sem ninguém na frente.
-fn on_uac_refused(err: u32) {
-    if err == 1223 && !crate::win::cmdline_lower().contains("/autostart") {
+/// O UAC recusado: o usuário disse não, ou não tem a senha de um administrador (computador de
+/// empresa). A opção desliga para não perguntar a cada início; ele religa em Configurações →
+/// Geral. No início com o Windows não: lá o UAC pode ter expirado sem ninguém na frente. O
+/// Aylis diz a recusa pela frase dele (a do `ERROR_CANCELLED`).
+fn on_uac_refused(err: &str) {
+    let refused = err == aylis::core::messages::t("O administrador foi recusado.");
+    if refused && !crate::win::cmdline_lower().contains("/autostart") {
         set_wanted(false);
         log!("Elevate: o UAC foi recusado: \"Abrir como administrador\" desligado.");
     }
@@ -279,14 +243,3 @@ pub fn let_user_terminate() {
     }
 }
 
-/// Deixa a janela receber `msgs` de processos sem elevação (no-op sem elevação).
-pub fn allow_from_lower_il(hwnd: HWND, msgs: &[u32]) {
-    if hwnd.0.is_null() || !is_process_elevated() {
-        return;
-    }
-    for &m in msgs.iter().filter(|m| **m != 0) {
-        unsafe {
-            let _ = ChangeWindowMessageFilterEx(hwnd, m, MSGFLT_ALLOW, None);
-        }
-    }
-}

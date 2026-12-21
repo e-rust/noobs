@@ -157,66 +157,11 @@ pub fn encode_png_rgba(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
     out
 }
 
-/// `HKCU\...\Themes\Personalize\AppsUseLightTheme`: 0 = escuro.
+/// O tema do sistema agora, sem a tela (o NoOBS escolhe o tema antes de abri-la).
 pub fn detect_system_theme() -> &'static str {
-    use windows::core::w;
-    use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
-    let mut value = 1u32;
-    let mut size = std::mem::size_of::<u32>() as u32;
-    let rc = unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
-            w!("AppsUseLightTheme"),
-            RRF_RT_REG_DWORD,
-            None,
-            Some(&mut value as *mut u32 as *mut _),
-            Some(&mut size),
-        )
-    };
-    if rc.is_ok() && value == 0 { "dark" } else { "light" }
-}
-
-/// Funções NÃO documentadas do `uxtheme.dll` (ordinais 133/135/136) que põem
-/// os menus do sistema (inclusive o `TrackPopupMenu` da bandeja) no tema
-/// escuro sem owner-draw. Mesma estratégia do OBSUI.
-struct UxDark {
-    allow_dark_for_window: Option<unsafe extern "system" fn(HWND, i32) -> i32>,
-    set_preferred_app_mode: Option<unsafe extern "system" fn(i32) -> i32>,
-    flush_menu_themes: Option<unsafe extern "system" fn()>,
-}
-
-fn ux_dark() -> &'static UxDark {
-    use std::sync::OnceLock;
-    use windows::core::{w, PCSTR};
-    use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
-    static UX: OnceLock<UxDark> = OnceLock::new();
-    UX.get_or_init(|| unsafe {
-        let Ok(m) = LoadLibraryW(w!("uxtheme.dll")) else {
-            return UxDark { allow_dark_for_window: None, set_preferred_app_mode: None, flush_menu_themes: None };
-        };
-        let by_ord = |n: usize| GetProcAddress(m, PCSTR(n as *const u8));
-        UxDark {
-            allow_dark_for_window: by_ord(133).map(|f| std::mem::transmute(f)),
-            set_preferred_app_mode: by_ord(135).map(|f| std::mem::transmute(f)),
-            flush_menu_themes: by_ord(136).map(|f| std::mem::transmute(f)),
-        }
-    })
-}
-
-/// Popup de menu segue o tema do app: FORCE_DARK (2) ou FORCE_LIGHT (3).
-pub fn apply_menu_theme(hwnd: Option<HWND>, dark: bool) {
-    let ux = ux_dark();
-    unsafe {
-        if let Some(f) = ux.set_preferred_app_mode {
-            f(if dark { 2 } else { 3 });
-        }
-        if let (Some(f), Some(h)) = (ux.allow_dark_for_window, hwnd) {
-            f(h, dark as i32);
-        }
-        if let Some(f) = ux.flush_menu_themes {
-            f();
-        }
+    match aylis::platform::system_appearance() {
+        aylis::core::platform::Appearance::Dark => "dark",
+        _ => "light",
     }
 }
 
@@ -229,18 +174,8 @@ pub fn cmdline_lower() -> String {
 /// tamanhos saem formatados com ele, e a UI exibe como vier.
 pub fn decimal_separator() -> char {
     use std::sync::OnceLock;
-    use windows::Win32::Globalization::{GetLocaleInfoEx, LOCALE_SDECIMAL};
     static SEP: OnceLock<char> = OnceLock::new();
-    *SEP.get_or_init(|| {
-        let mut buf = [0u16; 8];
-        // LOCALE_NAME_USER_DEFAULT é NULL.
-        let n = unsafe { GetLocaleInfoEx(PCWSTR::null(), LOCALE_SDECIMAL, Some(&mut buf)) };
-        if n > 1 {
-            char::from_u32(buf[0] as u32).unwrap_or('.')
-        } else {
-            '.'
-        }
-    })
+    *SEP.get_or_init(|| aylis::platform::system_formats().map_or('.', |f| f.decimal_separator))
 }
 
 /// Troca o `.` de um número já formatado pelo separador decimal do usuário.

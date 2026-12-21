@@ -91,6 +91,12 @@ impl Form {
     pub fn set_layer_cache(self, ui: &mut Ui, value: aylis::prelude::LayerCaching) {
         handles::write(ui, self.id, "layer_cache", PropValue::enum_value(value))
     }
+    pub fn image_quality(self, ui: &Ui) -> aylis::prelude::ImageQuality {
+        handles::read_enum::<aylis::prelude::ImageQuality>(ui, self.id, "image_quality")
+    }
+    pub fn set_image_quality(self, ui: &mut Ui, value: aylis::prelude::ImageQuality) {
+        handles::write(ui, self.id, "image_quality", PropValue::enum_value(value))
+    }
     pub fn frame_reuse_kb(self, ui: &Ui) -> i64 {
         handles::read(ui, self.id, "frame_reuse_kb").and_then(|v| v.to_i64().ok()).unwrap_or_default()
     }

@@ -1,4 +1,5 @@
-//! Parsing e formatação de combinações de tecla para o `RegisterHotKey`.
+//! Parsing e formatação de combinações de tecla (as da aba Atalhos), e o texto delas
+//! para o `GlobalHotkey` do Aylis ([`aylis_shortcut`]).
 //!
 //! Formato textual: tokens separados por `+`, sem diferenciar caixa.
 //! Modificadores: `Ctrl`, `Shift`, `Alt`, `Win`. Tecla: `F1..F24`, `A..Z`,
@@ -18,11 +19,9 @@ const VK_BACK: u32 = 0x08;
 const VK_TAB: u32 = 0x09;
 const VK_RETURN: u32 = 0x0D;
 pub const VK_PAUSE: u32 = 0x13;
-/// Print Screen: os atalhos com ela vão pelo hook de teclado (`print_key`), que a tira do
+/// Print Screen: os atalhos com ela vão com o `swallow` do `GlobalHotkey`, que a tira do
 /// Windows (o recorte e a cópia da tela não acontecem).
 pub const VK_SNAPSHOT: u32 = 0x2C;
-/// `Ctrl+Pause` chega como `VK_CANCEL` (a função "Break" da tecla).
-pub const VK_CANCEL: u32 = 0x03;
 const VK_ESCAPE: u32 = 0x1B;
 const VK_SPACE: u32 = 0x20;
 const VK_PRIOR: u32 = 0x21;
@@ -64,6 +63,40 @@ pub struct HotkeySpec {
     /// Máscara `MOD_CONTROL | MOD_SHIFT | MOD_ALT | MOD_WIN`.
     pub modifiers: u32,
     pub vk: u32,
+}
+
+/// O atalho no formato do Aylis (o `shortcut` do `GlobalHotkey`). A pontuação vai pelo
+/// caractere que a tecla dá no layout de agora: o Aylis volta dele para a mesma tecla (os
+/// nomes daqui são os do teclado americano, e o `;` dele é o `ç` do ABNT2).
+pub fn aylis_shortcut(hk: HotkeySpec) -> Option<String> {
+    let key = match hk.vk {
+        VK_PAUSE => "Pause".to_owned(),
+        VK_OEM_1..=VK_OEM_3 | VK_OEM_4..=VK_OEM_7 => layout_char(hk.vk)?,
+        vk => vk_to_name(vk)?,
+    };
+    let mut parts: Vec<&str> = Vec::new();
+    if hk.modifiers & MOD_CTRL != 0 {
+        parts.push("Ctrl");
+    }
+    if hk.modifiers & MOD_SHIFT_ != 0 {
+        parts.push("Shift");
+    }
+    if hk.modifiers & MOD_ALT_ != 0 {
+        parts.push("Alt");
+    }
+    if hk.modifiers & MOD_WIN_ != 0 {
+        parts.push("Win");
+    }
+    parts.push(&key);
+    Some(parts.join("+"))
+}
+
+/// O caractere que a tecla `vk` dá no layout de agora, sem Shift (`None`: nenhum).
+fn layout_char(vk: u32) -> Option<String> {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{MapVirtualKeyW, MAPVK_VK_TO_CHAR};
+    // SAFETY: só consulta o layout do teclado. O bit alto marca a tecla morta (o acento).
+    let code = unsafe { MapVirtualKeyW(vk, MAPVK_VK_TO_CHAR) } & 0x7FFF;
+    char::from_u32(code).filter(|c| *c != '\0' && !c.is_control()).map(|c| c.to_string())
 }
 
 fn vk_to_name(vk: u32) -> Option<String> {
@@ -308,6 +341,18 @@ mod tests {
             let hk = parse_hotkey(s).unwrap();
             assert_eq!(format_hotkey(hk.modifiers, hk.vk), s, "{s}");
         }
+    }
+
+    /// O texto que vai para o `GlobalHotkey` do Aylis: ele lê cada tecla da lista.
+    #[test]
+    fn o_aylis_le_o_atalho() {
+        for s in ["Pause/Break", "Ctrl+Shift+Pause/Break", "PrintScreen", "Alt+PrintScreen", "Ctrl+Alt+F9", "Win+Numpad5", "NumpadAdd", "MediaPlayPause", "MediaPrev", "Ctrl+Space", "Shift+Delete", "Ctrl+-", "Ctrl+="] {
+            let hk = parse_hotkey(s).unwrap();
+            let a = aylis_shortcut(hk).unwrap_or_else(|| panic!("{s}: sem texto do Aylis"));
+            assert!(aylis::core::keys::parse_shortcut(&a).is_some(), "{s} -> {a}");
+        }
+        assert_eq!(aylis_shortcut(parse_hotkey("Ctrl+Shift+Pause/Break").unwrap()).as_deref(), Some("Ctrl+Shift+Pause"));
+        assert_eq!(aylis_shortcut(parse_hotkey("PrintScreen").unwrap()).as_deref(), Some("PrintScreen"));
     }
 
     #[test]

@@ -1,7 +1,8 @@
 //! Aba Atalhos: registro e execução da lista (`crate::hotkeys` é o modelo).
 //!
-//! * Cada item ganha dois ids de `RegisterHotKey` ([`hotkeys::ids_of`]); o
-//!   segundo só é usado no Ctrl+Pause, que o Windows entrega como Ctrl+Break.
+//! * Cada item vira um `GlobalHotkey` do Aylis no frmMain (o Ctrl+Pause, que o
+//!   Windows entrega como Ctrl+Break, o Aylis já trata; a Print Screen vai com o
+//!   `swallow`, que a tira do Windows).
 //! * Os de `replay` só são registrados com o buffer LIGADO: desligado, a
 //!   combinação volta a ser dos outros programas.
 //! * Combinação repetida: vale a PRIMEIRA da lista (o Windows aceita um
@@ -24,7 +25,7 @@ use serde_json::Value;
 
 use crate::engine::AreaRect;
 use crate::hotkeys::{self, Item, Mode, ShotTarget};
-use crate::{area_select, hotkey, lang, log, print_editor, screenshot, ui};
+use crate::{area_select, hotkey, lang, log, print_editor, screenshot};
 
 use super::{area, countdown, post_error, post_json, recording, replay, window_record};
 
@@ -33,7 +34,10 @@ thread_local! {
     static LOADED: Cell<bool> = const { Cell::new(false) };
     /// Situação de cada item, pra a tela: "" ok, ou o motivo.
     static STATUS: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
-    static REGISTERED: RefCell<Vec<i32>> = const { RefCell::new(Vec::new()) };
+    /// Os `GlobalHotkey` do Aylis registrados agora (um por item).
+    static REGISTERED: RefCell<Vec<aylis::prelude::ComponentId>> = const { RefCell::new(Vec::new()) };
+    /// Conta os `apply`: o registro e a recusa de uma lista velha não valem mais.
+    static GENERATION: Cell<u64> = const { Cell::new(0) };
     /// Item cuja área está sendo escolhida (`define_hotkey_area`).
     static DEFINING: Cell<Option<usize>> = const { Cell::new(None) };
     /// Atraso do atalho de área sem retângulo, enquanto o usuário seleciona.
@@ -74,10 +78,62 @@ pub fn spec_of(mode: Mode) -> String {
     hotkeys::first_spec(&list(), mode)
 }
 
+/// Solta os atalhos registrados (libera os `GlobalHotkey`).
 fn unregister_all() {
-    for id in REGISTERED.with(|r| std::mem::take(&mut *r.borrow_mut())) {
-        ui::unregister_global_hotkey(id);
+    GENERATION.with(|g| g.set(g.get() + 1));
+    let ids = REGISTERED.with(|r| std::mem::take(&mut *r.borrow_mut()));
+    if !ids.is_empty() {
+        crate::app_view::with_ui(move |ui| {
+            for id in ids {
+                ui.free(id);
+            }
+        });
     }
+}
+
+/// Registra os atalhos `wanted` (índice do item, atalho no formato do Aylis, engolir a tecla)
+/// como `GlobalHotkey` do Aylis, no frmMain. O Aylis registra numa thread dele (o
+/// `RegisterHotKey`; com `swallow`, o hook de teclado que tira a tecla do Windows) e avisa a
+/// recusa no `on_error`: o item fica "busy" e a tela é avisada.
+fn register(wanted: Vec<(usize, String, bool)>) {
+    let generation = GENERATION.with(Cell::get);
+    crate::app_view::with_ui(move |ui| {
+        // Um `apply` mais novo já trocou a lista.
+        if GENERATION.with(Cell::get) != generation {
+            return;
+        }
+        let Some(parent) = crate::app_view::main_form() else { return };
+        let mut ids = Vec::with_capacity(wanted.len());
+        for (index, shortcut, swallow) in wanted {
+            let mut hk = aylis::prelude::GlobalHotkey::default();
+            hk.shortcut = shortcut;
+            hk.swallow = swallow;
+            let id = ui.add(hk, parent);
+            ui.on(id, "on_press", move |_ui, _, _| {
+                log!("Hotkey: item {index} disparado.");
+                trigger(index);
+            });
+            ui.on(id, "on_error", move |_ui, _, args| {
+                let why = match args {
+                    aylis::prelude::EventArgs::Text(t) => t.clone(),
+                    _ => String::new(),
+                };
+                if GENERATION.with(Cell::get) != generation {
+                    return;
+                }
+                log!("Atalhos: o item {index} nao registrou ({why}) — em uso por outro programa?");
+                STATUS.with(|s| {
+                    if let Some(st) = s.borrow_mut().get_mut(index) {
+                        *st = "busy";
+                    }
+                });
+                push_state();
+            });
+            aylis::prelude::GlobalHotkey::apply(ui, id);
+            ids.push(id);
+        }
+        REGISTERED.with(|r| *r.borrow_mut() = ids);
+    });
 }
 
 /// (Re)registra a lista inteira. Chamado no init, a cada mudança da lista e
@@ -88,9 +144,9 @@ pub fn apply() {
     let dups = hotkeys::duplicates(&list);
     let replay_on = replay::replay_active();
     let mut status = Vec::with_capacity(list.len());
-    let mut registered = Vec::new();
-    // Os com Print Screen vão pelo hook de teclado, que a tira do Windows (`print_key`).
-    let mut print_keys = Vec::new();
+    let mut wanted = Vec::new();
+    // Sem a tela do Aylis (os testes), nada registra: os itens válidos ficam "busy".
+    let no_ui = crate::app_view::poster().is_none();
     for (i, it) in list.iter().enumerate() {
         let st: &'static str = (|| {
             if it.hotkey.is_empty() {
@@ -106,30 +162,19 @@ pub fn apply() {
             if it.mode == Mode::Replay && !replay_on {
                 return "inactive";
             }
-            if hk.vk == hotkey::VK_SNAPSHOT {
-                print_keys.push((hk.modifiers, i));
-                return "";
-            }
-            let (id, alt) = hotkeys::ids_of(i);
-            if !ui::register_global_hotkey(id, hk.modifiers, hk.vk) {
-                log!("Atalhos: \"{}\" ({}) em uso por outro programa.", it.hotkey, it.mode.as_str());
+            let Some(shortcut) = hotkey::aylis_shortcut(hk) else { return "invalid" };
+            if no_ui {
                 return "busy";
             }
-            registered.push(id);
-            // Ctrl+Pause chega como VK_CANCEL (Ctrl+Break).
-            if hk.vk == hotkey::VK_PAUSE && hk.modifiers & hotkey::MOD_CTRL != 0
-                && ui::register_global_hotkey(alt, hk.modifiers, hotkey::VK_CANCEL)
-            {
-                registered.push(alt);
-            }
+            // A Print Screen sai do Windows (sem a Ferramenta de Captura junto): o `swallow`.
+            wanted.push((i, shortcut, hk.vk == hotkey::VK_SNAPSHOT));
             ""
         })();
         status.push(st);
     }
-    crate::print_key::set(print_keys, trigger);
-    log!("Atalhos: {} de {} registrado(s).", status.iter().filter(|s| s.is_empty()).count(), list.len());
-    REGISTERED.with(|r| *r.borrow_mut() = registered);
+    log!("Atalhos: {} de {} pedido(s) ao Aylis.", wanted.len(), list.len());
     STATUS.with(|s| *s.borrow_mut() = status);
+    register(wanted);
 }
 
 pub fn push_state() {
@@ -188,17 +233,6 @@ fn on_area_defined(area: Option<AreaRect>) {
     }
     // Cancelada também responde: a tela sai do "escolhendo".
     push_state();
-}
-
-/// `WM_HOTKEY`. `true` = o id era da lista.
-pub fn on_hotkey(id: i32) -> bool {
-    if !REGISTERED.with(|r| r.borrow().contains(&id)) {
-        return false;
-    }
-    if let Some(i) = hotkeys::index_of_id(id) {
-        trigger(i);
-    }
-    true
 }
 
 /// Executa o item `index` (atalho ou o seletor).
@@ -339,5 +373,4 @@ pub fn do_init() {
 
 pub fn shutdown() {
     unregister_all();
-    crate::print_key::stop();
 }

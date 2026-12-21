@@ -1,29 +1,23 @@
-//! Ícone na bandeja do sistema.
+//! Ícone na bandeja do sistema: o `trayMain` (o `TrayIcon` do Aylis) do frmMain.
 //!
-//! * clique esquerdo/duplo: restaura a janela;
-//! * clique direito: menu — Iniciar/Parar gravação, Abrir, Iniciar com o
-//!   Windows, Fechar;
-//! * o `WM_CLOSE` da janela principal vai pra bandeja em vez de fechar (a
-//!   decisão é do bridge, via hook do `ui`).
+//! * clique ou duplo clique: restaura a janela;
+//! * clique direito: o menu — Iniciar/Parar gravação, Abrir, Iniciar com o Windows,
+//!   Fechar —, montado na hora (o `on_context`), com o estado de agora;
+//! * gravando, o selo do Aylis (a bolinha no canto, a cor `danger` do tema);
+//! * o `WM_CLOSE` da janela principal vai pra bandeja em vez de fechar (a decisão é do
+//!   bridge, via hook do `ui`).
 //!
-//! Tudo aqui roda na main thread (é chamado do `WndProc` e do bridge).
+//! O Aylis recoloca o ícone quando o Explorer reinicia (o `TaskbarCreated`) e deixa o clique
+//! chegar com o NoOBS elevado (o filtro de mensagens do UIPI). Main thread.
 
 use std::cell::RefCell;
 
-use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
-use windows::Win32::UI::Shell::{
-    Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_LARGE_ICON, NIIF_USER, NIM_ADD, NIM_DELETE,
-    NIM_MODIFY, NOTIFYICONDATAW,
-};
-use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, GetSystemMetrics, PostMessageW, SetForegroundWindow,
-    TrackPopupMenu, HICON, MF_CHECKED, MF_SEPARATOR, MF_STRING, SM_CXSMICON, TPM_RIGHTBUTTON, WM_LBUTTONDBLCLK,
-    WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WM_USER,
-};
+use aylis::prelude::Ui;
 
-use crate::{autostart, lang, log, record_icon, win};
+use crate::app_view::with_ui;
+use crate::generated::{FrmMain, TrayMenuItem};
+use crate::{autostart, lang, log};
 
-pub const WM_TRAYICON: u32 = WM_USER + 100;
 pub const ID_TRAY_SHOW: i32 = 9001;
 pub const ID_TRAY_AUTOSTART: i32 = 9002;
 pub const ID_TRAY_QUIT: i32 = 9003;
@@ -39,15 +33,12 @@ pub struct Callbacks {
 
 #[derive(Default)]
 struct State {
-    hwnd: Option<HWND>,
-    added: bool,
-    /// Alguém pediu o ícone (e não o tirou): a barra de tarefas recriada
-    /// (`TaskbarCreated`) o põe de volta.
-    wanted: bool,
-    base_icon: Option<HICON>,
-    recording_icon: Option<HICON>,
+    /// O ícone está (ou foi pedido) na bandeja.
+    shown: bool,
     recording_now: bool,
     cb: Callbacks,
+    /// O menu de agora: o id e o texto de cada item, na ordem dos `menu_items` (0: divisória).
+    menu: Vec<(i32, String)>,
 }
 
 thread_local! {
@@ -56,6 +47,15 @@ thread_local! {
 
 fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
     STATE.with(|s| f(&mut s.borrow_mut()))
+}
+
+/// O `trayMain` na tela, quando ela existe.
+fn tray_do(f: impl FnOnce(&mut Ui, crate::generated::TrayIcon) + 'static) {
+    with_ui(move |ui| {
+        if let Some(frm) = FrmMain::components(ui) {
+            f(ui, frm.trayMain);
+        }
+    });
 }
 
 /// O `ui` liga Abrir/Fechar; o bridge, o item de gravação. Mescla: quem não
@@ -74,176 +74,121 @@ pub fn set_callbacks(cb: Callbacks) {
     });
 }
 
-/// `szTip`/`szInfo`… são arrays fixos de UTF-16: copia com clamp e zero final.
-fn copy_wide(dst: &mut [u16], text: &str) {
-    let mut n = 0;
-    let max = dst.len() - 1;
-    for (d, c) in dst.iter_mut().take(max).zip(text.encode_utf16()) {
-        *d = c;
-        n += 1;
-    }
-    dst[n] = 0;
-}
-
-fn base_data(hwnd: HWND) -> NOTIFYICONDATAW {
-    NOTIFYICONDATAW { cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32, hWnd: hwnd, uID: 1, ..Default::default() }
-}
-
-/// Põe o ícone na bandeja. `true` se ele está lá.
-pub fn install(hwnd: HWND, tooltip: &str) -> bool {
-    with(|s| s.wanted = true);
-    if with(|s| s.added) {
-        return true;
-    }
-    let mut d = base_data(hwnd);
-    d.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
-    d.uCallbackMessage = WM_TRAYICON;
-    d.hIcon = win::main_icon();
-    copy_wide(&mut d.szTip, tooltip);
-    let ok = unsafe { Shell_NotifyIconW(NIM_ADD, &d) }.as_bool();
-    with(|s| {
-        s.hwnd = Some(hwnd);
-        s.added = ok;
+/// Põe o ícone na bandeja (com a dica e o selo de gravando de agora). `true`: ele está lá.
+pub fn install(tooltip: &str) -> bool {
+    let recording = with(|s| s.cb.on_is_recording).is_some_and(|f| f());
+    let first = with(|s| {
+        s.recording_now = recording;
+        !std::mem::replace(&mut s.shown, true)
     });
-    if !ok {
-        log::log("Tray: Shell_NotifyIconW(NIM_ADD) falhou.");
-        return false;
-    }
-    // Rede de segurança: o ícone pode nascer DEPOIS de a gravação começar (o
-    // start chama `set_recording(true)`, e sem ícone isso é no-op). Com
-    // `closeToTray` o ícone já nasce no `do_init`; isto cobre
-    // o resto (ligar a bandeja nas Configurações no meio de uma gravação, ou
-    // um ícone recriado depois).
-    if with(|s| s.cb.on_is_recording).is_some_and(|f| f()) {
-        set_recording(true);
+    let tooltip = tooltip.to_owned();
+    tray_do(move |ui, t| {
+        t.set_hint(ui, tooltip);
+        t.set_badge(ui, if recording { "•" } else { "" });
+        t.set_visible(ui, true);
+    });
+    if first {
+        log::log("Tray: icone na bandeja.");
     }
     true
 }
 
-/// `TaskbarCreated`: o Explorer reiniciou (ou a bandeja ficou pronta depois
-/// do arranque com o Windows) e todo ícone sumiu junto. Sem isto o NoOBS
-/// escondido ficava sem janela e sem ícone — parecia fechado.
-pub fn on_taskbar_created(hwnd: HWND, tooltip: &str) {
-    if !with(|s| s.wanted) {
+pub fn remove() {
+    if !with(|s| std::mem::replace(&mut s.shown, false)) {
         return;
     }
-    // Tira o que houver antes (no-op se o Explorer já levou junto): sem isso,
-    // um aviso repetido daria NIM_ADD num ícone que ainda existe e falharia.
-    unsafe {
-        let _ = Shell_NotifyIconW(NIM_DELETE, &base_data(hwnd));
-    }
-    with(|s| {
-        s.added = false;
-        s.recording_now = false;
-    });
-    let ok = install(hwnd, tooltip);
-    log::log(&format!("Tray: barra de tarefas recriada — icone {}.", if ok { "recolocado" } else { "NAO recolocado" }));
+    tray_do(|ui, t| t.set_visible(ui, false));
 }
 
-pub fn remove() {
-    let Some(hwnd) = with(|s| s.hwnd.filter(|_| s.added)) else { return };
-    unsafe {
-        let _ = Shell_NotifyIconW(NIM_DELETE, &base_data(hwnd));
-    }
-    with(|s| {
-        s.added = false;
-        s.wanted = false;
-        // Um ícone novo nasce sem a bolinha: o próximo set_recording reaplica.
-        s.recording_now = false;
-    });
-}
-
-/// Só o tooltip (`NIM_MODIFY`); nunca adiciona — evitaria ícone duplicado.
+/// Só a dica do ícone.
 pub fn update_tooltip(tooltip: &str) {
-    let Some(hwnd) = with(|s| s.hwnd.filter(|_| s.added)) else { return };
-    let mut d = base_data(hwnd);
-    d.uFlags = NIF_TIP;
-    copy_wide(&mut d.szTip, tooltip);
-    unsafe {
-        let _ = Shell_NotifyIconW(NIM_MODIFY, &d);
-    }
+    let tooltip = tooltip.to_owned();
+    tray_do(move |ui, t| t.set_hint(ui, tooltip));
 }
 
-/// Balão (`NIF_INFO`): aviso com a janela escondida (ex.: atalho de janela
-/// que não achou nenhuma). No-op sem ícone.
+/// O aviso do sistema com a janela escondida (ex.: atalho de janela que não achou
+/// nenhuma). Sem ícone, nada.
 pub fn show_balloon(title: &str, message: &str) {
-    let Some(hwnd) = with(|s| s.hwnd.filter(|_| s.added)) else { return };
-    let mut d = base_data(hwnd);
-    d.uFlags = NIF_INFO;
-    copy_wide(&mut d.szInfoTitle, title);
-    copy_wide(&mut d.szInfo, message);
-    d.dwInfoFlags = NIIF_USER | NIIF_LARGE_ICON;
-    unsafe {
-        let _ = Shell_NotifyIconW(NIM_MODIFY, &d);
+    if !with(|s| s.shown) {
+        return;
     }
+    let (title, message) = (title.to_owned(), message.to_owned());
+    tray_do(move |ui, t| {
+        if let Err(e) = t.show_balloon(ui, &title, &message) {
+            log!("Tray: o aviso nao saiu ({e}).");
+        }
+    });
 }
 
-/// Troca o ícone entre normal e "gravando" (bolinha vermelha). Idempotente.
+/// Liga e desliga o selo de "gravando" (a bolinha). Idempotente.
 pub fn set_recording(on: bool) {
-    let Some(hwnd) = with(|s| s.hwnd.filter(|_| s.added)) else { return };
     if with(|s| std::mem::replace(&mut s.recording_now, on) == on) {
         return;
     }
-    let icon = with(|s| {
-        let base = *s.base_icon.get_or_insert_with(win::main_icon);
-        if s.recording_icon.is_none() {
-            let size = unsafe { GetSystemMetrics(SM_CXSMICON) }.max(16);
-            s.recording_icon = record_icon::create_recording_overlay_icon(base, size);
-        }
-        if on { s.recording_icon.unwrap_or(base) } else { base }
-    });
-    let mut d = base_data(hwnd);
-    d.uFlags = NIF_ICON;
-    d.hIcon = icon;
-    let ok = unsafe { Shell_NotifyIconW(NIM_MODIFY, &d) }.as_bool();
-    log!("Tray: icone de gravando {} (ok={ok}).", if on { "ligado" } else { "desligado" });
+    tray_do(move |ui, t| t.set_badge(ui, if on { "•" } else { "" }));
+    log!("Tray: selo de gravando {}.", if on { "ligado" } else { "desligado" });
 }
 
-fn show_menu(hwnd: HWND) {
-    let cb = with(|s| s.cb);
-    unsafe {
-        let Ok(menu) = CreatePopupMenu() else { return };
-        let item = |id: i32, key: &str, flags| {
-            let text = win::wide(&lang::tr(key));
-            let _ = AppendMenuW(menu, flags, id as usize, windows::core::PCWSTR(text.as_ptr()));
-        };
-        // Item de gravação só com os callbacks do bridge ligados.
-        if let (Some(_), Some(is_rec)) = (cb.on_toggle_record, cb.on_is_recording) {
-            item(ID_TRAY_TOGGLE_RECORD, if is_rec() { "Parar gravação" } else { "Iniciar gravação" }, MF_STRING);
-            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-        }
-        item(ID_TRAY_SHOW, "Abrir", MF_STRING);
-        let auto = if autostart::is_autostart_enabled() { MF_STRING | MF_CHECKED } else { MF_STRING };
-        item(ID_TRAY_AUTOSTART, "Iniciar com o Windows", auto);
-        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-        item(ID_TRAY_QUIT, "Fechar", MF_STRING);
+/// O menu no tema do app (o bridge resolve `system` antes).
+pub fn set_menu_theme(dark: bool) {
+    tray_do(move |ui, t| t.set_menu_theme(ui, if dark { "dark" } else { "light" }));
+}
 
-        let mut pt = POINT::default();
-        let _ = GetCursorPos(&mut pt);
-        // SetForegroundWindow + WM_NULL depois: o truque clássico para o menu
-        // fechar quando o usuário clica fora.
-        let _ = SetForegroundWindow(hwnd);
-        let _ = TrackPopupMenu(menu, TPM_RIGHTBUTTON, pt.x, pt.y, None, hwnd, None);
-        let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
-        let _ = DestroyMenu(menu);
+/// O clique direito (`on_context` do `trayMain`): monta o menu com o estado de agora.
+pub fn on_context(ui: &mut Ui, t: crate::generated::TrayIcon) {
+    let cb = with(|s| s.cb);
+    // (id, marcado); o id 0 é a divisória.
+    let mut menu: Vec<(i32, bool)> = Vec::new();
+    // Item de gravação só com os callbacks do bridge ligados.
+    if cb.on_toggle_record.is_some() && cb.on_is_recording.is_some() {
+        menu.push((ID_TRAY_TOGGLE_RECORD, false));
+        menu.push((0, false));
+    }
+    menu.push((ID_TRAY_SHOW, false));
+    menu.push((ID_TRAY_AUTOSTART, autostart::is_autostart_enabled()));
+    menu.push((0, false));
+    menu.push((ID_TRAY_QUIT, false));
+    let items: Vec<TrayMenuItem> = menu
+        .iter()
+        .map(|&(id, checked)| TrayMenuItem { text: if id == 0 { String::new() } else { lang::tr(key_of(id)) }, separator: id == 0, checked, disabled: false })
+        .collect();
+    // O texto de cada item como foi mostrado: o `on_menu` acha o item por ele.
+    with(|s| s.menu = menu.iter().zip(&items).map(|(&(id, _), item)| (id, item.text.clone())).collect());
+    t.set_menu_items(ui, &items);
+}
+
+/// Um item do menu escolhido (`on_menu`, com o texto dele).
+pub fn on_menu(text: &str) {
+    let id = with(|s| s.menu.iter().find(|(id, t)| *id != 0 && t == text).map(|(id, _)| *id));
+    match id {
+        Some(id) => handle_command(id),
+        None => log!("Tray: item do menu desconhecido ({text})."),
     }
 }
 
-/// `WM_TRAYICON` (o `lParam` traz a mensagem de mouse).
-pub fn handle_message(hwnd: HWND, lparam: LPARAM) {
-    match lparam.0 as u32 {
-        WM_LBUTTONUP | WM_LBUTTONDBLCLK => {
-            if let Some(f) = with(|s| s.cb.on_command) {
-                f(ID_TRAY_SHOW);
+/// O texto (a chave da tradução) de cada item.
+fn key_of(id: i32) -> &'static str {
+    match id {
+        ID_TRAY_TOGGLE_RECORD => {
+            if with(|s| s.cb.on_is_recording).is_some_and(|f| f()) {
+                "Parar gravação"
+            } else {
+                "Iniciar gravação"
             }
         }
-        WM_RBUTTONUP => show_menu(hwnd),
-        _ => {}
+        ID_TRAY_SHOW => "Abrir",
+        ID_TRAY_AUTOSTART => "Iniciar com o Windows",
+        ID_TRAY_QUIT => "Fechar",
+        _ => "",
     }
 }
 
-/// `WM_COMMAND` com id >= 9000.
-pub fn handle_command(id: i32) {
+/// O clique (ou duplo clique) no ícone: abre a janela.
+pub fn on_click() {
+    handle_command(ID_TRAY_SHOW);
+}
+
+fn handle_command(id: i32) {
     let cb = with(|s| s.cb);
     match id {
         ID_TRAY_SHOW | ID_TRAY_QUIT => {
@@ -261,5 +206,28 @@ pub fn handle_command(id: i32) {
             }
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    thread_local! {
+        static TOGGLED: Cell<u32> = const { Cell::new(0) };
+    }
+
+    /// O item de gravação escolhido no menu chega ao bridge (o `key_of` dele lê o `STATE`:
+    /// achar o item não pode segurar o `STATE`), mesmo que a gravação tenha mudado de estado
+    /// entre abrir o menu e clicar.
+    #[test]
+    fn o_item_de_gravacao_do_menu_chega_ao_bridge() {
+        set_callbacks(Callbacks { on_command: None, on_toggle_record: Some(|| TOGGLED.with(|t| t.set(t.get() + 1))), on_is_recording: Some(|| true) });
+        with(|s| s.menu = vec![(ID_TRAY_TOGGLE_RECORD, lang::tr("Iniciar gravação")), (0, String::new())]);
+        on_menu(&lang::tr("Iniciar gravação"));
+        assert_eq!(TOGGLED.with(Cell::get), 1);
+        on_menu("um item que não existe");
+        assert_eq!(TOGGLED.with(Cell::get), 1);
     }
 }

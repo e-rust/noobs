@@ -3,7 +3,7 @@
 //! contorno preto; o de ocupado, azul), em qualquer tamanho e girados.
 //!
 //! Com "Meus cursores do Windows" ([`Pointer::own`]), o desenho é o cursor do esquema do
-//! usuário ([`crate::system_cursor`]), lido uma vez por print; sem ele, o vetor daqui.
+//! usuário (o `system_cursor_image` do Aylis), lido uma vez por print; sem ele, o vetor daqui.
 //!
 //! Cada ponteiro é desenhado numa grade de 32 unidades (o tamanho do cursor do Windows a
 //! 100%), com o ponto quente (onde o clique do ponteiro cai) na origem: o ponteiro fica com o
@@ -11,7 +11,12 @@
 
 use std::cell::RefCell;
 
-use aylis::prelude::{Brush, Canvas, Color, Image, LineCap, LineJoin, Path, PointF, RectF, Stroke};
+use aylis::core::CursorShape;
+use aylis::prelude::{Brush, Canvas, Color, Image, LineCap, LineJoin, Path, PointF, RectF, Stroke, Ui};
+
+/// O tamanho pedido ao sistema, em px: o cursor de 32 px quatro vezes maior (fica nítido
+/// aumentado no print).
+const OWN_SIZE: u32 = 128;
 
 /// Os ponteiros do Windows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -94,23 +99,23 @@ impl CursorKind {
         KINDS.iter().copied().find(|c| c.key() == k)
     }
 
-    /// O nome no registro (`HKCU\Control Panel\Cursors`) e o id do Windows (`IDC_*`).
-    fn system(self) -> (&'static str, u16) {
+    /// A forma do cursor do sistema (o `system_cursor_image` do Aylis).
+    fn shape(self) -> CursorShape {
         match self {
-            CursorKind::Arrow => ("Arrow", 32512),
-            CursorKind::Hand => ("Hand", 32649),
-            CursorKind::IBeam => ("IBeam", 32513),
-            CursorKind::Cross => ("Crosshair", 32515),
-            CursorKind::Wait => ("Wait", 32514),
-            CursorKind::AppStarting => ("AppStarting", 32650),
-            CursorKind::Help => ("Help", 32651),
-            CursorKind::No => ("No", 32648),
-            CursorKind::SizeAll => ("SizeAll", 32646),
-            CursorKind::SizeNS => ("SizeNS", 32645),
-            CursorKind::SizeWE => ("SizeWE", 32644),
-            CursorKind::SizeNWSE => ("SizeNWSE", 32642),
-            CursorKind::SizeNESW => ("SizeNESW", 32643),
-            CursorKind::Pen => ("NWPen", 32631),
+            CursorKind::Arrow => CursorShape::Default,
+            CursorKind::Hand => CursorShape::Pointer,
+            CursorKind::IBeam => CursorShape::Text,
+            CursorKind::Cross => CursorShape::Crosshair,
+            CursorKind::Wait => CursorShape::Wait,
+            CursorKind::AppStarting => CursorShape::Progress,
+            CursorKind::Help => CursorShape::Help,
+            CursorKind::No => CursorShape::NotAllowed,
+            CursorKind::SizeAll => CursorShape::Move,
+            CursorKind::SizeNS => CursorShape::ResizeVertical,
+            CursorKind::SizeWE => CursorShape::ResizeHorizontal,
+            CursorKind::SizeNWSE => CursorShape::ResizeNwSe,
+            CursorKind::SizeNESW => CursorShape::ResizeNeSw,
+            CursorKind::Pen => CursorShape::Pen,
         }
     }
 
@@ -159,38 +164,40 @@ thread_local! {
     static OWN: RefCell<Vec<Option<Option<std::rc::Rc<Own>>>>> = RefCell::new(vec![None; KINDS.len()]);
 }
 
-/// Esquece os cursores lidos: o próximo desenho lê de novo (a cada print, o esquema pode ter
-/// mudado).
-pub fn reload_own() {
-    OWN.with(|o| o.borrow_mut().iter_mut().for_each(|c| *c = None));
+/// Relê os cursores do esquema do usuário pelo Aylis (a cada print, o esquema pode ter mudado).
+pub fn reload_own(ui: &Ui) {
+    let read: Vec<Option<Option<std::rc::Rc<Own>>>> = KINDS.iter().map(|k| Some(read_own(ui, *k))).collect();
+    OWN.with(|o| *o.borrow_mut() = read);
 }
 
-/// O cursor do usuário para `kind` (lido na primeira vez).
-fn own(kind: CursorKind) -> Option<std::rc::Rc<Own>> {
-    let i = kind.index();
-    if let Some(c) = OWN.with(|o| o.borrow()[i].clone()) {
-        return c;
+/// O cursor do sistema de `kind`, pronto para desenhar. `None`: não deu para ler.
+fn read_own(ui: &Ui, kind: CursorKind) -> Option<std::rc::Rc<Own>> {
+    let c = ui.system_cursor_image(kind.shape(), OWN_SIZE);
+    if c.width == 0 || c.height == 0 || !c.rgba.chunks_exact(4).any(|p| p[3] != 0) {
+        crate::log::log(format!("Print: o cursor {:?} do sistema nao foi lido; vai o desenho padrao.", kind));
+        return None;
     }
-    let (reg, idc) = kind.system();
-    let read = crate::system_cursor::load(reg, idc).map(|c| {
-        // O pedaço com pixels (o resto da imagem do cursor é transparente).
-        let (w, h) = (c.width as usize, c.height as usize);
-        let (mut l, mut t, mut r, mut b) = (w, h, 0, 0);
-        for y in 0..h {
-            for x in 0..w {
-                if c.rgba[(y * w + x) * 4 + 3] != 0 {
-                    (l, t, r, b) = (l.min(x), t.min(y), r.max(x + 1), b.max(y + 1));
-                }
+    // O pedaço com pixels (o resto da imagem do cursor é transparente).
+    let (w, h) = (c.width as usize, c.height as usize);
+    let hot = (c.hot_x as f32, c.hot_y as f32);
+    let (mut l, mut t, mut r, mut b) = (w, h, 0, 0);
+    for y in 0..h {
+        for x in 0..w {
+            if c.rgba[(y * w + x) * 4 + 3] != 0 {
+                (l, t, r, b) = (l.min(x), t.min(y), r.max(x + 1), b.max(y + 1));
             }
         }
-        let content = if r > l { RectF::new(l as f32 - c.hot.0, t as f32 - c.hot.1, (r - l) as f32, (b - t) as f32) } else { RectF::new(0.0, 0.0, 1.0, 1.0) };
-        std::rc::Rc::new(Own { image: Image::rgba(c.width, c.height, c.rgba), hot: c.hot, content, nominal: c.nominal })
-    });
-    if read.is_none() {
-        crate::log::log(format!("Print: o cursor {reg} do Windows nao foi lido; vai o desenho padrao."));
     }
-    OWN.with(|o| o.borrow_mut()[i] = Some(read.clone()));
-    read
+    let content = if r > l { RectF::new(l as f32 - hot.0, t as f32 - hot.1, (r - l) as f32, (b - t) as f32) } else { RectF::new(0.0, 0.0, 1.0, 1.0) };
+    // Pedido no tamanho `OWN_SIZE`: ele corresponde ao cursor de 32 px; o que veio menor, ao
+    // tamanho que veio.
+    let nominal = if c.width >= OWN_SIZE { OWN_SIZE as f32 } else { c.width as f32 };
+    Some(std::rc::Rc::new(Own { image: Image::rgba(c.width, c.height, c.rgba), hot, content, nominal }))
+}
+
+/// O cursor do usuário para `kind` (o lido no [`reload_own`] do print aberto).
+fn own(kind: CursorKind) -> Option<std::rc::Rc<Own>> {
+    OWN.with(|o| o.borrow()[kind.index()].clone()).flatten()
 }
 
 impl Pointer {

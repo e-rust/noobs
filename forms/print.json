@@ -66,8 +66,14 @@
         "class": "Memo",
         "name": "memShotModel",
         "plain": true,
+        "width": 3,
+        "height": 19,
         "visible": false,
         "auto_size": true
+      },
+      {
+        "class": "TextRecognizer",
+        "name": "ocrPrint"
       }
     ]
   }

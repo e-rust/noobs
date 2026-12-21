@@ -366,19 +366,6 @@ pub fn first_spec(list: &[Item], mode: Mode) -> String {
     list.iter().find(|i| i.mode == mode && !i.hotkey.is_empty()).map(|i| i.hotkey.clone()).unwrap_or_default()
 }
 
-/// Ids do `RegisterHotKey`: dois por item (o segundo é o Ctrl+Break do
-/// Ctrl+Pause).
-pub const ID_BASE: i32 = 200;
-
-pub fn ids_of(index: usize) -> (i32, i32) {
-    let id = ID_BASE + 2 * index as i32;
-    (id, id + 1)
-}
-
-pub fn index_of_id(id: i32) -> Option<usize> {
-    (id >= ID_BASE).then(|| ((id - ID_BASE) / 2) as usize)
-}
-
 /// Janelas cujo título contém o trecho (sem diferenciar maiúsculas). Trecho
 /// vazio não casa nada — senão o atalho gravaria "qualquer janela".
 pub fn title_matches(title: &str, pattern: &str) -> bool {
@@ -561,15 +548,6 @@ mod tests {
             Item::new(Mode::Replay, ""),
         ];
         assert_eq!(duplicates(&l), vec![2]);
-    }
-
-    #[test]
-    fn ids_por_item() {
-        assert_eq!(ids_of(0), (200, 201));
-        assert_eq!(ids_of(3), (206, 207));
-        assert_eq!(index_of_id(207), Some(3));
-        assert_eq!(index_of_id(206), Some(3));
-        assert_eq!(index_of_id(105), None);
     }
 
     #[test]

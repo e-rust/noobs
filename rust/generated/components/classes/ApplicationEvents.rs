@@ -55,11 +55,11 @@ impl ApplicationEvents {
     pub fn set_dialogs_in_window(self, ui: &mut Ui, value: bool) {
         handles::write(ui, self.id, "dialogs_in_window", value)
     }
-    pub fn window_icon(self, ui: &Ui) -> String {
-        handles::text(ui, handles::read(ui, self.id, "window_icon"))
+    pub fn window_icon(self, ui: &Ui) -> aylis::prelude::IconRef {
+        aylis::prelude::IconRef::from(handles::text(ui, handles::read(ui, self.id, "window_icon")))
     }
-    pub fn set_window_icon(self, ui: &mut Ui, value: impl Into<String>) {
-        handles::write(ui, self.id, "window_icon", Into::<String>::into(value))
+    pub fn set_window_icon(self, ui: &mut Ui, value: impl Into<aylis::prelude::IconRef>) {
+        handles::write(ui, self.id, "window_icon", PropValue::String(Into::<aylis::prelude::IconRef>::into(value).into_string()))
     }
     pub fn on_exception(self, ui: &Ui) -> String {
         handles::text(ui, handles::read(ui, self.id, "on_exception"))
@@ -121,6 +121,24 @@ impl ApplicationEvents {
     pub fn set_on_zoom_change(self, ui: &mut Ui, value: impl Into<String>) {
         handles::write(ui, self.id, "on_zoom_change", Into::<String>::into(value))
     }
+    pub fn on_devices_change(self, ui: &Ui) -> String {
+        handles::text(ui, handles::read(ui, self.id, "on_devices_change"))
+    }
+    pub fn set_on_devices_change(self, ui: &mut Ui, value: impl Into<String>) {
+        handles::write(ui, self.id, "on_devices_change", Into::<String>::into(value))
+    }
+    pub fn on_session_end(self, ui: &Ui) -> String {
+        handles::text(ui, handles::read(ui, self.id, "on_session_end"))
+    }
+    pub fn set_on_session_end(self, ui: &mut Ui, value: impl Into<String>) {
+        handles::write(ui, self.id, "on_session_end", Into::<String>::into(value))
+    }
+    pub fn on_crash_report(self, ui: &Ui) -> String {
+        handles::text(ui, handles::read(ui, self.id, "on_crash_report"))
+    }
+    pub fn set_on_crash_report(self, ui: &mut Ui, value: impl Into<String>) {
+        handles::write(ui, self.id, "on_crash_report", Into::<String>::into(value))
+    }
     pub fn start_with_login(self, ui: &mut Ui) -> Result<bool, String> {
         let v = handles::try_call(ui, self.id, "start_with_login", &[])?;
         Ok(v.to_bool().unwrap_or_default())
@@ -156,5 +174,24 @@ impl ApplicationEvents {
     }
     pub fn set_zoom_limits(self, ui: &mut Ui, min: f64, max: f64) -> Result<(), String> {
         handles::try_call(ui, self.id, "set_zoom_limits", &[min.into(), max.into()]).map(|_| ())
+    }
+    pub fn is_elevated(self, ui: &mut Ui) -> Result<bool, String> {
+        let v = handles::try_call(ui, self.id, "is_elevated", &[])?;
+        Ok(v.to_bool().unwrap_or_default())
+    }
+    pub fn relaunch_elevated(self, ui: &mut Ui, arguments: &[&str]) -> Result<(), String> {
+        handles::try_call(ui, self.id, "relaunch_elevated", &[handles::list_value(arguments)]).map(|_| ())
+    }
+    pub fn disk_space(self, ui: &mut Ui, path: &str) -> Result<Option<DiskSpace>, String> {
+        let v = handles::try_call(ui, self.id, "disk_space", &[PropValue::String(path.to_string())])?;
+        Ok(v.to_str().ok().and_then(|t| aylis::json::serde_json::from_str::<aylis::json::serde_json::Value>(t).ok()).filter(|j| !j.is_null()).map(|j| DiskSpace::from_json(&j)))
+    }
+    pub fn resource_usage(self, ui: &mut Ui) -> Result<Option<ResourceUsage>, String> {
+        let v = handles::try_call(ui, self.id, "resource_usage", &[])?;
+        Ok(v.to_str().ok().and_then(|t| aylis::json::serde_json::from_str::<aylis::json::serde_json::Value>(t).ok()).filter(|j| !j.is_null()).map(|j| ResourceUsage::from_json(&j)))
+    }
+    pub fn gpus(self, ui: &mut Ui) -> Result<Vec<GpuInfo>, String> {
+        let v = handles::try_call(ui, self.id, "gpus", &[])?;
+        Ok(v.to_str().ok().and_then(|t| aylis::json::serde_json::from_str::<aylis::json::serde_json::Value>(t).ok()).and_then(|j| j.as_array().map(|a| a.iter().map(GpuInfo::from_json).collect())).unwrap_or_default())
     }
 }

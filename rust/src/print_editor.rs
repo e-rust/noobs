@@ -531,7 +531,7 @@ pub fn start(on_shot: OnShot, rgba: Vec<u8>, w: i32, h: i32, preset: Option<Area
     #[allow(unreachable_code)]
     {
         let screen = crate::screenshot::virtual_screen();
-        log!("Print: tela virtual {}x{} em ({}, {}), escala {:.2}.", screen.w, screen.h, screen.x, screen.y, system_scale());
+        log!("Print: tela virtual {}x{} em ({}, {}).", screen.w, screen.h, screen.x, screen.y);
         if (w, h) != (screen.w, screen.h) || rgba.len() != w as usize * h as usize * 4 {
             log!("Print: a imagem {w}x{h} nao bate com a tela {}x{}.", screen.w, screen.h);
             return false;
@@ -544,7 +544,9 @@ pub fn start(on_shot: OnShot, rgba: Vec<u8>, w: i32, h: i32, preset: Option<Area
             s.start_tool = tool;
         });
         crate::app_view::with_ui(move |ui| {
-            if let Err(e) = open(ui, rgba, w, h, (screen.x, screen.y), system_scale(), preset) {
+            let scale = ui.system_scale() as f32;
+            log!("Print: escala do sistema {scale:.2}.");
+            if let Err(e) = open(ui, rgba, w, h, (screen.x, screen.y), scale, preset) {
                 log!("Print: o editor nao abriu ({e}).");
                 cancel(ui);
             }
@@ -680,13 +682,6 @@ fn refit(ui: &mut Ui) {
     refresh_bar(ui);
 }
 
-/// Pixels físicos por pixel lógico do sistema.
-fn system_scale() -> f32 {
-    // SAFETY: sem argumentos nem efeito colateral.
-    let dpi = unsafe { windows::Win32::UI::HiDpi::GetDpiForSystem() };
-    dpi.max(96) as f32 / 96.0
-}
-
 fn register_icons(ui: &mut Ui) {
     for (name, d) in ICONS {
         let _ = ui.register_icon_svg(name, d, "", 24.0);
@@ -706,6 +701,8 @@ fn attach(ui: &mut Ui, f: &crate::generated::FrmPrintComponents, origin: (i32, i
         s.k = k;
         reset(s);
     });
+    // Os cursores do esquema do usuário, relidos a cada print (o esquema pode ter mudado).
+    pt::reload_own(ui);
     wire(ui, f);
     let _ = ui.set_prop(f.pnlShotBar.id, "visible", false);
 }
@@ -791,7 +788,6 @@ fn reset(s: &mut State) {
     s.text_sel = None;
     s.text_anchor = None;
     s.notice = None;
-    pt::reload_own();
     load_prefs(s);
     if let Some(tool) = s.start_tool.take() {
         s.tool = tool;

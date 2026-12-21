@@ -19,11 +19,11 @@ impl aylis::prelude::FromSender for Icon {
 }
 
 impl Icon {
-    pub fn icon(self, ui: &Ui) -> String {
-        handles::text(ui, handles::read(ui, self.id, "icon"))
+    pub fn icon(self, ui: &Ui) -> aylis::prelude::IconRef {
+        aylis::prelude::IconRef::from(handles::text(ui, handles::read(ui, self.id, "icon")))
     }
-    pub fn set_icon(self, ui: &mut Ui, value: impl Into<String>) {
-        handles::write(ui, self.id, "icon", Into::<String>::into(value))
+    pub fn set_icon(self, ui: &mut Ui, value: impl Into<aylis::prelude::IconRef>) {
+        handles::write(ui, self.id, "icon", PropValue::String(Into::<aylis::prelude::IconRef>::into(value).into_string()))
     }
     pub fn color(self, ui: &Ui) -> aylis::prelude::Color {
         handles::read(ui, self.id, "color").and_then(|v| v.to_color().ok()).unwrap_or_default()

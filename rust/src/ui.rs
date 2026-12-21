@@ -3,10 +3,11 @@
 //! laço de mensagens:
 //!
 //! * `WM_APP_WAKE` — a fila de trabalho da main ([`crate::mainthread`]);
-//! * `WM_TIMER` dos timers do bridge, `WM_HOTKEY` dos atalhos globais;
-//! * a bandeja (`WM_TRAYICON`, menu), `WM_DISPLAYCHANGE`, `WM_DEVICECHANGE`;
-//! * a 2ª instância (`WM_SHOW_INSTANCE`) e o instalador, que procuram a
-//!   classe `TNoOBS` — um `WM_CLOSE` nela fecha o app.
+//! * `WM_TIMER` dos timers do bridge (os atalhos globais são `GlobalHotkey` do Aylis);
+//! * a classe `TNoOBS`, que instaladores antigos procuram — um `WM_CLOSE` nela fecha o app.
+//!
+//! A instância única, os monitores, os aparelhos e o fim da sessão do Windows são do Aylis
+//! (a trava no começo do [`run`], o `scrSystem` e o `appEvents` do frmMain).
 //!
 //! O laço é o do aylis (winit). Ele despacha as mensagens de TODAS as janelas
 //! da thread, então a janela oculta funciona sem laço próprio. Ordem de
@@ -14,36 +15,29 @@
 //! `on_shutdown` (com o STA ainda vivo) → `CoUninitialize`.
 
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 
-use windows::core::{w, HSTRING, PCWSTR};
-use windows::Win32::Foundation::{CloseHandle, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
+use windows::core::{HSTRING, PCWSTR};
+use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
-use windows::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, SetFocus, UnregisterHotKey, HOT_KEY_MODIFIERS};
+use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+use windows::Win32::UI::Input::{RegisterRawInputDevices, RAWINPUTDEVICE, RIDEV_REMOVE};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use aylis::prelude::{ComponentId, Ui, WindowCommand};
 
 use crate::app_view::{self, with_ui};
-use crate::single_instance::{CLASS_NAME, MUTEX_NAME, SHOW_MSG_NAME};
-use crate::{config, elevate, log, mainthread, startup_check, tray, win};
-
-/// IDs de comando do menu da bandeja são >= 9000.
-const TRAY_COMMAND_BASE: u16 = 9000;
+use crate::single_instance::{CLASS_NAME, LOCK_NAME};
+use crate::{config, log, mainthread, startup_check, tray, win};
 
 /// A janela oculta (mensagens, timers, atalhos, bandeja).
 static HOST_HWND: AtomicIsize = AtomicIsize::new(0);
 /// HWND da janela do aylis, pra perguntas de qualquer thread (visível,
 /// minimizada). 0 até a 1ª exibição.
 static VISIBLE_HWND: AtomicIsize = AtomicIsize::new(0);
-static WM_SHOW_INSTANCE: AtomicU32 = AtomicU32::new(0);
-/// `TaskbarCreated` (registrada): a barra de tarefas foi recriada.
-static WM_TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
-/// Mutex de instância única: o handle fica aberto até o processo sair.
-static MUTEX: AtomicIsize = AtomicIsize::new(0);
 /// "Fechar" de verdade (menu da bandeja, instalador): o fechar da janela não
 /// esconde.
 static REAL_QUIT: AtomicBool = AtomicBool::new(false);
@@ -79,9 +73,6 @@ fn wstate<R>(f: impl FnOnce(&mut WinState) -> R) -> R {
 #[derive(Default)]
 pub struct Hooks {
     pub on_timer: Option<fn(usize)>,
-    pub on_hotkey: Option<fn(i32)>,
-    pub on_display_change: Option<fn()>,
-    pub on_device_change: Option<fn()>,
     pub on_should_hide_on_close: Option<fn() -> bool>,
     pub on_window_restored: Option<fn()>,
     /// A janela foi para a bandeja (o ócio que hiberna começa a contar).
@@ -89,22 +80,15 @@ pub struct Hooks {
     /// Janela criada, antes do laço: o backend e a interface sobem.
     pub on_start: Option<fn()>,
     pub on_shutdown: Option<fn()>,
-    /// Logoff/desligar/reiniciar do Windows (`WM_ENDSESSION`): o processo é
-    /// encerrado assim que a mensagem volta, sem passar pelo `on_shutdown`.
-    pub on_end_session: Option<fn()>,
 }
 
 static HOOKS: std::sync::Mutex<Hooks> = std::sync::Mutex::new(Hooks {
     on_timer: None,
-    on_hotkey: None,
-    on_display_change: None,
-    on_device_change: None,
     on_should_hide_on_close: None,
     on_window_restored: None,
     on_window_hidden: None,
     on_start: None,
     on_shutdown: None,
-    on_end_session: None,
 });
 
 pub fn set_hooks(h: Hooks) {
@@ -193,28 +177,18 @@ pub fn reveal_in_explorer(path: &str) {
     }
 }
 
-/// `RegisterHotKey` global → `WM_HOTKEY` com `wParam = id` (na janela oculta).
-/// Pode falhar se outro app já registrou a combinação: não é fatal.
-pub fn register_global_hotkey(id: i32, modifiers: u32, vk: u32) -> bool {
-    let hwnd = host_window();
-    if hwnd.0.is_null() {
-        return false;
-    }
-    let ok = unsafe { RegisterHotKey(Some(hwnd), id, HOT_KEY_MODIFIERS(modifiers), vk) }.is_ok();
-    if ok {
-        log!("OBSUI: hotkey registrado (id={id} mod=${modifiers:x} vk=${vk:x}).");
-    } else {
-        log!("OBSUI: falha ao registrar hotkey (id={id} mod=${modifiers:x} vk=${vk:x}) — já em uso?");
-    }
-    ok
-}
-
-pub fn unregister_global_hotkey(id: i32) {
-    let hwnd = host_window();
-    if !hwnd.0.is_null() {
-        unsafe {
-            let _ = UnregisterHotKey(Some(hwnd), id);
-        }
+/// Tira o registro de raw input do teclado que o winit (por baixo do Aylis) faz ao criar
+/// o laço de eventos. Com ele, o Windows não chama o hook de teclado de baixo nível DESTE
+/// processo enquanto a janela dele está em primeiro plano: com o NoOBS à frente, a Print
+/// Screen do atalho (o `swallow` do `GlobalHotkey`, um hook assim) ia direto para a
+/// Ferramenta de Captura e o print do NoOBS não saía. O Aylis não usa os eventos de teclado
+/// raw (o teclado chega pelas mensagens da janela); o do mouse fica. Main thread, depois de
+/// a janela existir.
+fn release_raw_keyboard() {
+    let device = RAWINPUTDEVICE { usUsagePage: 0x01, usUsage: 0x06, dwFlags: RIDEV_REMOVE, hwndTarget: HWND::default() };
+    let ok = unsafe { RegisterRawInputDevices(&[device], std::mem::size_of::<RAWINPUTDEVICE>() as u32) };
+    if let Err(e) = ok {
+        log!("UI: o raw input do teclado nao saiu ({e}); com o NoOBS em primeiro plano a Print Screen fica com o Windows.");
     }
 }
 
@@ -295,7 +269,7 @@ pub fn hide_to_tray() {
     }
     // Sem ícone na bandeja, esconder deixaria o app sem como voltar (sem
     // janela, sem ícone — parece fechado): vai pra barra de tarefas.
-    if !tray::install(host_window(), &window_title()) {
+    if !tray::install(&window_title()) {
         log::log("UI: bandeja indisponivel — minimizando pra barra de tarefas em vez de esconder.");
         minimize_to_taskbar();
         return;
@@ -352,10 +326,7 @@ pub fn minimize_to_taskbar() {
 
 /// Ícone na bandeja SEM esconder a janela (ativar `closeToTray`).
 pub fn ensure_tray_icon() {
-    let hwnd = host_window();
-    if !hwnd.0.is_null() {
-        tray::install(hwnd, &window_title());
-    }
+    tray::install(&window_title());
 }
 
 pub fn remove_tray_icon() {
@@ -449,7 +420,7 @@ fn on_visible_hwnd() {
     crate::window_watch::start(hwnd.0 as isize);
     if !wstate(|s| std::mem::replace(&mut s.hwnd_seen, true)) {
         // Sem isso, a Print Screen dos atalhos não chega ao hook com o NoOBS à frente.
-        crate::print_key::release_raw_keyboard();
+        release_raw_keyboard();
     }
 }
 
@@ -468,8 +439,7 @@ pub fn set_window_icon_recording(on: bool) {
 
 /// Popup do menu da bandeja no tema do app (o bridge resolve `system` antes).
 pub fn apply_tray_menu_theme(dark: bool) {
-    let hwnd = host_window();
-    win::apply_menu_theme((!hwnd.0.is_null()).then_some(hwnd), dark);
+    tray::set_menu_theme(dark);
 }
 
 /// Tela cheia da janela: sem bordas, cobrindo o monitor onde ela está.
@@ -519,75 +489,14 @@ fn on_tray_command(id: i32) {
 // ---------------------------------------------------------------------------
 
 extern "system" fn host_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    // 2ª instância pedindo para trazer esta à frente (single-instance).
-    let show = WM_SHOW_INSTANCE.load(Ordering::SeqCst);
-    if show != 0 && msg == show {
-        restore_from_tray();
-        return LRESULT(0);
-    }
-    let tb = WM_TASKBAR_CREATED.load(Ordering::SeqCst);
-    if tb != 0 && msg == tb {
-        tray::on_taskbar_created(hwnd, &window_title());
-        return LRESULT(0);
-    }
-
     match msg {
         mainthread::WM_APP_WAKE => {
             mainthread::drain();
             LRESULT(0)
         }
-        tray::WM_TRAYICON => {
-            tray::handle_message(hwnd, lparam);
-            LRESULT(0)
-        }
         WM_TIMER => {
             if let Some(f) = hooks(|h| h.on_timer) {
                 f(wparam.0);
-            }
-            LRESULT(0)
-        }
-        WM_DISPLAYCHANGE => {
-            if let Some(f) = hooks(|h| h.on_display_change) {
-                f();
-            }
-            LRESULT(0)
-        }
-        // DBT_DEVNODES_CHANGED (0x0007): o evento mais abrangente de mudança
-        // de hardware (USB/webcam), sem RegisterDeviceNotification.
-        WM_DEVICECHANGE => {
-            if wparam.0 == 0x0007 {
-                if let Some(f) = hooks(|h| h.on_device_change) {
-                    f();
-                }
-            }
-            LRESULT(0)
-        }
-        WM_HOTKEY => {
-            if let Some(f) = hooks(|h| h.on_hotkey) {
-                f(wparam.0 as i32);
-            }
-            LRESULT(0)
-        }
-        WM_COMMAND if (wparam.0 & 0xFFFF) as u16 >= TRAY_COMMAND_BASE => {
-            tray::handle_command((wparam.0 & 0xFFFF) as i32);
-            LRESULT(0)
-        }
-        // Logoff/desligar/reiniciar. O Windows manda para todas as janelas de
-        // topo (esta também, mesmo oculta). Não vetamos: só fechamos o arquivo.
-        WM_QUERYENDSESSION => {
-            log::log(&format!("UI: WM_QUERYENDSESSION (lParam=0x{:X}).", lparam.0));
-            LRESULT(1)
-        }
-        // wParam != 0: a sessão VAI acabar e o processo é encerrado assim que
-        // isto voltar — o laço de eventos não termina e o `on_shutdown` não
-        // roda. Sem fechar aqui, o MKV em gravação ficava sem trailer (sem
-        // duração nem índice).
-        WM_ENDSESSION => {
-            if wparam.0 != 0 {
-                log::log(&format!("UI: WM_ENDSESSION — a sessao do Windows esta acabando (lParam=0x{:X}).", lparam.0));
-                if let Some(f) = hooks(|h| h.on_end_session) {
-                    f();
-                }
             }
             LRESULT(0)
         }
@@ -652,30 +561,26 @@ pub fn run() {
     let start_in_tray = autostart && close_to_tray;
     let start_minimized = autostart && !close_to_tray;
 
-    unsafe {
-        // Single-instance: a 2ª instância acorda a 1ª e sai. Os literais vêm
-        // de `single_instance`.
-        let show_msg = RegisterWindowMessageW(&HSTRING::from(SHOW_MSG_NAME));
-        WM_SHOW_INSTANCE.store(show_msg, Ordering::SeqCst);
-        let mutex = windows::Win32::System::Threading::CreateMutexW(None, false, &HSTRING::from(MUTEX_NAME));
-        let already = windows::Win32::Foundation::GetLastError() == windows::Win32::Foundation::ERROR_ALREADY_EXISTS;
-        if already {
-            // Autostart duplicado é silencioso por design.
-            if !autostart {
-                if let Ok(existing) = FindWindowW(&HSTRING::from(CLASS_NAME), PCWSTR::null()) {
-                    let _ = PostMessageW(Some(existing), show_msg, WPARAM(0), LPARAM(0));
-                }
-            }
-            if let Ok(m) = mutex {
-                let _ = CloseHandle(m);
-            }
-            return;
-        }
-        // Vive até o fim do processo.
-        if let Ok(m) = mutex {
-            MUTEX.store(m.0 as isize, Ordering::SeqCst);
-        }
+    // Instância única, do Aylis: a 2ª abertura entrega os argumentos à 1ª (o
+    // `app_second_instance` do frmMain decide se mostra a janela) e sai. Também com a 1ª
+    // aberta como administrador. A trava tem o nome de sempre: uma versão antiga aberta
+    // também barra esta.
+    if !aylis::platform::claim_single_instance_with(
+        aylis::core::SingleInstance::User,
+        "noobs",
+        LOCK_NAME,
+        aylis::core::SecondInstance::Forward,
+    ) {
+        log::log("OBSUI.Run: o NoOBS já está aberto; esta abertura sai.");
+        return;
+    }
+    // O nome da entrada do início com o Windows (o mesmo do instalador do Aylis).
+    aylis::platform::set_app_identity("noobs", "NoOBS");
+    // Desligar, reiniciar ou sair da conta: o arquivo em gravação fecha de dentro do
+    // `WM_ENDSESSION`, mesmo com a tela ocupada num laço modal.
+    aylis::platform::set_session_end_hook(crate::bridge::finish_recording_on_session_end);
 
+    unsafe {
         if !startup_check::enforce_runtime() {
             return;
         }
@@ -692,11 +597,6 @@ pub fn run() {
         };
         HOST_HWND.store(host.0 as isize, Ordering::SeqCst);
         mainthread::set_wake_window(host);
-        // Elevado (runAsAdmin), o Windows barra mensagens de quem não é: o
-        // clique na bandeja (vem do Explorer) e o aviso de uma 2ª instância.
-        let taskbar_created = RegisterWindowMessageW(w!("TaskbarCreated"));
-        WM_TASKBAR_CREATED.store(taskbar_created, Ordering::SeqCst);
-        elevate::allow_from_lower_il(host, &[show_msg, tray::WM_TRAYICON, taskbar_created]);
         tray::set_callbacks(tray::Callbacks { on_command: Some(on_tray_command), ..Default::default() });
     }
 
@@ -724,7 +624,7 @@ pub fn run() {
 
     if start_in_tray {
         log::log("OBSUI.Run: /autostart — janela na bandeja.");
-        tray::install(host_window(), &window_title());
+        tray::install(&window_title());
     } else {
         wstate(|s| s.start_minimized = start_minimized);
         restore_from_tray();

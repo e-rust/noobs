@@ -125,22 +125,26 @@ pub fn install_hooks() {
     shell::install();
     ui::set_hooks(ui::Hooks {
         on_timer: Some(on_timer),
-        on_hotkey: Some(recording::on_hotkey),
-        on_display_change: Some(devices::on_display_change),
-        on_device_change: Some(devices::on_device_node_change),
         on_should_hide_on_close: Some(shell::should_hide_on_close),
         on_window_restored: Some(shell::on_window_restored),
         on_window_hidden: Some(shell::on_window_hidden),
         on_start: Some(start),
         on_shutdown: Some(shutdown),
-        on_end_session: Some(end_session),
     });
 }
 
-/// `WM_ENDSESSION`: o Windows encerra o processo assim que voltarmos. O
-/// arquivo em gravação fecha PRIMEIRO (é o que não pode se perder); depois o
-/// resto do shutdown normal, que é idempotente.
-fn end_session() {
+/// O gancho do fim da sessão do Aylis (`set_session_end_hook`): roda direto no `WM_ENDSESSION`,
+/// antes do `on_session_end` e mesmo com a tela num laço modal. Só fecha o arquivo em gravação,
+/// que é o que não pode se perder; o resto fica para o [`end_session`].
+pub fn finish_recording_on_session_end() {
+    log::log("UI: a sessao do Windows esta acabando — fechando o arquivo em gravacao.");
+    recording::finish_file_now();
+}
+
+/// O fim da sessão do Windows (o `on_session_end` do `appEvents`): o Windows encerra o
+/// processo logo depois. O arquivo em gravação fecha PRIMEIRO (é o que não pode se perder);
+/// depois o resto do shutdown normal, que é idempotente.
+pub fn end_session() {
     recording::finish_file_now();
     shutdown();
     // O Windows encerra o processo assim que a mensagem volta: é um fim normal.
@@ -614,8 +618,8 @@ pub fn handle_set_language(code: &str) {
 // bridge; a interface chama por aqui.
 // ---------------------------------------------------------------------------
 
-pub use devices::handle_toggle_source;
-pub use recording::{handle_record_pause, handle_record_stop, last_encoder_caps};
+pub use devices::{handle_toggle_source, on_device_node_change, on_display_change};
+pub use recording::{handle_record_pause, handle_record_stop, last_encoder_caps, on_lock_changed};
 pub use replay::{handle_save_replay, handle_set_replay_enabled};
 pub use window_record::{handle_list_capture_windows, handle_record_window};
 pub use area::handle_select_capture_area;

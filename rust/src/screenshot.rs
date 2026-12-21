@@ -14,14 +14,11 @@ use std::ffi::c_void;
 use std::mem::size_of;
 use std::path::{Path, PathBuf};
 
-use windows::Win32::Foundation::{GlobalFree, HANDLE, POINT};
+use windows::Win32::Foundation::POINT;
 use windows::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, GetMonitorInfoW, MonitorFromPoint, ReleaseDC, SelectObject, BITMAPINFO,
     BITMAPINFOHEADER, BI_RGB, CAPTUREBLT, DIB_RGB_COLORS, HDC, HGDIOBJ, MONITORINFO, MONITOR_DEFAULTTONEAREST, SRCCOPY,
 };
-use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
-use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
-use windows::Win32::System::Ole::CF_DIB;
 use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN};
 
 use crate::engine::AreaRect;
@@ -272,51 +269,19 @@ fn save_png(shot: &Shot, dir: &Path) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-/// `CF_DIB` (BGRA 32 bpp, linhas de baixo pra cima, que é o que todo app lê).
+/// Põe a imagem na área de transferência pelo Aylis (de qualquer thread): a tela só entrega,
+/// e a conversão roda na fila do Aylis, sem travar a janela. Um erro de gravação vai para o
+/// log do Aylis; aqui, `false` só se a imagem não tem o tamanho que diz.
 pub fn copy_to_clipboard(shot: &Shot) -> bool {
-    let (w, h) = (shot.area.w, shot.area.h);
-    let header = BITMAPINFOHEADER {
-        biSize: size_of::<BITMAPINFOHEADER>() as u32,
-        biWidth: w,
-        biHeight: h,
-        biPlanes: 1,
-        biBitCount: 32,
-        biCompression: BI_RGB.0,
-        ..Default::default()
-    };
-    let head = size_of::<BITMAPINFOHEADER>();
-    let stride = w as usize * 4;
-    let total = head + stride * h as usize;
-    unsafe {
-        let Ok(mem) = GlobalAlloc(GMEM_MOVEABLE, total) else { return false };
-        let p = GlobalLock(mem) as *mut u8;
-        if p.is_null() {
-            let _ = GlobalFree(Some(mem));
-            return false;
-        }
-        std::ptr::copy_nonoverlapping(&header as *const BITMAPINFOHEADER as *const u8, p, head);
-        let dst = std::slice::from_raw_parts_mut(p.add(head), stride * h as usize);
-        for y in 0..h as usize {
-            let src = &shot.rgba[y * stride..(y + 1) * stride];
-            let row = &mut dst[(h as usize - 1 - y) * stride..(h as usize - y) * stride];
-            for (d, s) in row.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
-                d.copy_from_slice(&[s[2], s[1], s[0], 255]); // RGBA → BGRA
-            }
-        }
-        let _ = GlobalUnlock(mem);
-        if OpenClipboard(None).is_err() {
-            let _ = GlobalFree(Some(mem));
-            return false;
-        }
-        let _ = EmptyClipboard();
-        // Aceito, a memória passa a ser do sistema; recusado, ainda é nossa.
-        let ok = SetClipboardData(CF_DIB.0 as u32, Some(HANDLE(mem.0))).is_ok();
-        let _ = CloseClipboard();
-        if !ok {
-            let _ = GlobalFree(Some(mem));
-        }
-        ok
+    let (w, h) = (shot.area.w.max(0) as u32, shot.area.h.max(0) as u32);
+    if w == 0 || h == 0 || shot.rgba.len() != w as usize * h as usize * 4 {
+        return false;
     }
+    let image = aylis::core::Image::rgba(w, h, shot.rgba.clone());
+    mainthread::queue(move || {
+        crate::app_view::with_ui(move |ui| aylis::core::clipboard::set(ui, aylis::core::clipboard::ClipboardContent::image(image)));
+    });
+    true
 }
 
 #[cfg(test)]

@@ -14,7 +14,7 @@ use chrono::{DateTime, Local};
 
 use crate::engine::{self, AreaRect, CaptureInputs, RecordRequest, WindowCapture};
 use crate::types::{EncoderCaps, GpuVendor, RecordingMeta};
-use crate::{config, encoder, lang, lock_detector, log, player, rec_indicator, tray, ui, view, win_audio_meter, win_preview, win_webcam};
+use crate::{config, encoder, lang, log, player, rec_indicator, tray, ui, view, win_audio_meter, win_preview, win_webcam};
 
 use super::{devices, library, post_error, replay};
 
@@ -925,25 +925,27 @@ fn on_indicator_click() {
 
 /// Callback do detector de bloqueio (thread dele). Só o LOCK age, e só com
 /// `stopOnLock` (lido aqui, não na criação: liga/desliga sem reiniciar).
-fn on_lock_changed(locked: bool) {
-    log!("LockDetector: sessao {}.", if locked { "bloqueada" } else { "desbloqueada" });
-    if !locked || !config::get_config_bool("stopOnLock", true) {
+/// A sessão bloqueou ou desbloqueou (o `Screen` do form principal avisa, na thread da tela):
+/// bloqueada, a gravação para, se a opção pede.
+pub fn on_lock_changed(locked: bool) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static LOCKED: AtomicBool = AtomicBool::new(false);
+    // A conexão da sessão também avisa: só a troca do bloqueio conta.
+    if LOCKED.swap(locked, Ordering::SeqCst) == locked {
         return;
     }
-    crate::mainthread::queue(|| {
-        if super::is_shutting_down() || !recording_active() {
-            return;
-        }
-        log!("LockDetector: parando gravacao por bloqueio de tela.");
-        handle_record_stop();
-    });
+    log!("LockDetector: sessao {}.", if locked { "bloqueada" } else { "desbloqueada" });
+    if !locked || !config::get_config_bool("stopOnLock", true) || super::is_shutting_down() || !recording_active() {
+        return;
+    }
+    log!("LockDetector: parando gravacao por bloqueio de tela.");
+    handle_record_stop();
 }
 
-/// `DoInit`: indicador e detector de bloqueio (sempre ativo: custo desprezível).
+/// `DoInit`: o indicador (o bloqueio de tela vem do `Screen` do form principal).
 pub fn init_indicator_and_lock() {
     rec_indicator::set_fullscreen_detect(config::get_config_bool("fullscreenDetect", true));
     rec_indicator::set_on_click(on_indicator_click);
-    lock_detector::start(on_lock_changed);
 }
 
 pub fn handle_set_rec_indicator(enable: bool) {
@@ -993,11 +995,6 @@ pub fn handle_set_fullscreen_detect(enable: bool) {
     config::set_config_bool("fullscreenDetect", enable);
     rec_indicator::set_fullscreen_detect(enable);
     log!("Tela cheia: detectar = {enable}.");
-}
-
-pub fn on_hotkey(id: i32) {
-    log!("Hotkey: id={id} disparado.");
-    super::hotkeys::on_hotkey(id);
 }
 
 // ---------------------------------------------------------------------------
@@ -1093,7 +1090,6 @@ pub fn shutdown() {
     // O overlay some junto com o app.
     rec_indicator::hide();
     crate::area_frame::hide();
-    lock_detector::stop();
     if engine::exists() {
         finish_file_now();
         engine::destroy(); // Drop → para a sessão de captura

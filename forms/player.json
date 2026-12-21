@@ -296,7 +296,8 @@
                   {
                     "class": "Button",
                     "name": "btnPlayerClose",
-                    "text": "×",
+                    "icon": "fluent:dismiss",
+                    "icon_size": 16,
                     "width": 32,
                     "align": "right",
                     "style": "pl_close",

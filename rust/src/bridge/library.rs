@@ -855,12 +855,11 @@ pub fn handle_open_record_dir() {
     ui::shell_open(&dir.to_string_lossy());
 }
 
-/// Manda para a Lixeira (recuperável), com retry curto: logo após uma gravação a
-/// worker de miniatura abre o arquivo com FILE_SHARE_READ e bloqueia o DELETE —
-/// o `SHFileOperation` falha por sharing violation. A miniatura leva ~200–500 ms;
-/// 1,5 s de retry cobre quase todos os casos sem travar a UI.
+/// Manda para a Lixeira (recuperável) pelo Aylis, com retry curto: logo após uma gravação a
+/// worker de miniatura abre o arquivo e o Windows recusa (o `TrashError::InUse`). A
+/// miniatura leva ~200–500 ms; 1,5 s de retry cobre quase todos os casos sem travar a UI.
+/// Bloqueia: rode numa worker (sem o COM multithread ligado).
 pub fn delete_to_recycle_bin(path: &str) -> bool {
-    use windows::Win32::UI::Shell::{SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FO_DELETE, SHFILEOPSTRUCTW};
     const MAX_RETRIES: u32 = 6;
     const RETRY_DELAY_MS: u64 = 250;
     // Teste: apaga de verdade (na pasta temporária), sem encher a Lixeira.
@@ -870,31 +869,27 @@ pub fn delete_to_recycle_bin(path: &str) -> bool {
         let p = Path::new(path);
         return if p.is_dir() { std::fs::remove_dir_all(p).is_ok() } else { std::fs::remove_file(p).is_ok() };
     }
-    // pFrom exige path duplo-NUL-terminado.
     #[allow(unreachable_code)]
-    let mut buf: Vec<u16> = path.encode_utf16().collect();
-    buf.extend([0, 0]);
-    let mut rc = 0;
     for attempt in 0..MAX_RETRIES {
-        let mut op = SHFILEOPSTRUCTW {
-            wFunc: FO_DELETE,
-            pFrom: windows::core::PCWSTR(buf.as_ptr()),
-            fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI).0 as u16,
-            ..Default::default()
-        };
-        rc = unsafe { SHFileOperationW(&mut op) };
-        if rc == 0 {
-            if attempt > 0 {
-                log!("DeleteToRecycleBin: ok apos {attempt} retries ({}ms).", attempt as u64 * RETRY_DELAY_MS);
+        match aylis::platform::move_to_trash(&[path]) {
+            Ok(()) => {
+                if attempt > 0 {
+                    log!("DeleteToRecycleBin: ok apos {attempt} retries ({}ms).", attempt as u64 * RETRY_DELAY_MS);
+                }
+                return true;
             }
-            return true;
+            Err(e) if e.is_in_use() && attempt + 1 < MAX_RETRIES => {
+                if attempt == 0 {
+                    log!("DeleteToRecycleBin: o arquivo esta em uso ({e}) — tentando de novo.");
+                }
+                std::thread::sleep(std::time::Duration::from_millis(RETRY_DELAY_MS));
+            }
+            Err(e) => {
+                log!("DeleteToRecycleBin: falhou na tentativa {} ({e}).", attempt + 1);
+                return false;
+            }
         }
-        if attempt == 0 {
-            log!("DeleteToRecycleBin: 1a tentativa falhou (rc={rc}) — retrying.");
-        }
-        std::thread::sleep(std::time::Duration::from_millis(RETRY_DELAY_MS));
     }
-    log!("DeleteToRecycleBin: desistiu apos {MAX_RETRIES} tentativas (rc={rc}).");
     false
 }
 

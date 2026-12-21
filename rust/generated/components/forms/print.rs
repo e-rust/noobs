@@ -11,6 +11,7 @@ pub struct FrmPrint {
     pub lyShotTexts: Layout,
     pub pnlShotBar: Panel,
     pub memShotModel: Memo,
+    pub ocrPrint: TextRecognizer,
     pub data: super::print::Data,
 }
 
@@ -26,6 +27,7 @@ pub struct FrmPrintComponents {
     pub lyShotTexts: Layout,
     pub pnlShotBar: Panel,
     pub memShotModel: Memo,
+    pub ocrPrint: TextRecognizer,
 }
 
 impl std::ops::Deref for FrmPrint {
@@ -50,6 +52,7 @@ impl FrmPrint {
             lyShotTexts: Layout { id: handles::resolve(ui, root, "lyShotTexts", "Layout", &mut problems) },
             pnlShotBar: Panel { id: handles::resolve(ui, root, "pnlShotBar", "Panel", &mut problems) },
             memShotModel: Memo { id: handles::resolve(ui, root, "memShotModel", "Memo", &mut problems) },
+            ocrPrint: TextRecognizer { id: handles::resolve(ui, root, "ocrPrint", "TextRecognizer", &mut problems) },
             data: Default::default(),
         };
         if !problems.is_empty() {
@@ -64,6 +67,7 @@ impl FrmPrint {
             lyShotTexts: instance.lyShotTexts,
             pnlShotBar: instance.pnlShotBar,
             memShotModel: instance.memShotModel,
+            ocrPrint: instance.ocrPrint,
         }));
         Ok(Box::new(instance))
     }
@@ -170,6 +174,19 @@ impl FrmPrint {
     /// O Panel que disparou o evento (`None` se o `sender` não é um Panel deste form).
     pub fn sender_as_panel(&self, ui: &Ui, sender: ComponentId) -> Option<Panel> {
         self.find_panel(ui.name(sender)?)
+    }
+
+    /// O TextRecognizer deste form com o nome (`None` se não há um TextRecognizer com ele).
+    pub fn find_text_recognizer(&self, name: &str) -> Option<TextRecognizer> {
+        match name {
+            "ocrPrint" => Some(self.ocrPrint),
+            _ => None,
+        }
+    }
+
+    /// O TextRecognizer que disparou o evento (`None` se o `sender` não é um TextRecognizer deste form).
+    pub fn sender_as_text_recognizer(&self, ui: &Ui, sender: ComponentId) -> Option<TextRecognizer> {
+        self.find_text_recognizer(ui.name(sender)?)
     }
 
     /// O WindowSettings deste form com o nome (`None` se não há um WindowSettings com ele).

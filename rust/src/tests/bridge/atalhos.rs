@@ -1,7 +1,7 @@
 //! Aba Atalhos (`bridge/hotkeys.rs`): a lista, a migração das chaves antigas,
 //! a situação de cada item e os caminhos de execução que param antes do motor
-//! (contagem, avisos, seleção). Sem janela principal no teste, o
-//! `RegisterHotKey` falha: os itens que chegam até ele ficam "busy".
+//! (contagem, avisos, seleção). Sem a tela do Aylis no teste, nenhum
+//! `GlobalHotkey` registra: os itens que chegam até o registro ficam "busy".
 
 use serde_json::{json, Value};
 

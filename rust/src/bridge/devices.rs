@@ -302,26 +302,15 @@ fn build_audio_with_tracks() -> (Vec<Device>, Vec<Device>) {
     (mics, spks)
 }
 
-/// Espaço livre no volume da pasta de gravação (-1 se não conseguiu ler).
-/// `GetDiskFreeSpaceExW` devolve o disponível pro USUÁRIO (respeita cotas).
+/// Espaço livre no volume da pasta de gravação (-1 se não conseguiu ler): o disponível pro
+/// USUÁRIO (respeita cotas). A pasta que ainda não existe conta pela primeira que existe acima.
 pub fn record_dir_free_bytes() -> i64 {
-    use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
     let dir = record_dir();
     if dir.as_os_str().is_empty() {
         return -1;
     }
-    let mut probe = dir.to_string_lossy().into_owned();
-    if !probe.ends_with('\\') {
-        probe.push('\\');
-    }
-    let wide: Vec<u16> = probe.encode_utf16().chain(std::iter::once(0)).collect();
-    let mut free = 0u64;
-    let ok = unsafe { GetDiskFreeSpaceExW(windows::core::PCWSTR(wide.as_ptr()), Some(&mut free), None, None) };
-    if ok.is_ok() {
-        free as i64
-    } else {
-        -1
-    }
+    let Some(probe) = dir.ancestors().find(|p| p.exists()) else { return -1 };
+    aylis::controls::disk_space(probe).map_or(-1, |s| s.available as i64)
 }
 
 /// `init`: bundle i18n, monitores, (opcional) áudio, webcams, gravações e a
@@ -544,7 +533,7 @@ fn apply_audio_refresh(devs: Vec<AudioDeviceInfo>, sig: String) {
     });
 }
 
-/// `WM_DISPLAYCHANGE`: debounce — cada chamada reagenda o timer.
+/// Os monitores mudaram (o `on_change` do `scrSystem`): debounce — cada chamada reagenda o timer.
 pub fn on_display_change() {
     if recording_active() {
         if !with_dev(|d| std::mem::replace(&mut d.pending_monitor_refresh, true)) {
@@ -556,10 +545,10 @@ pub fn on_display_change() {
     ui::set_timer(TIMER_MONITOR_REFRESH, MONITOR_REFRESH_DEBOUNCE_MS);
 }
 
-/// `WM_DEVICECHANGE` (DBT_DEVNODES_CHANGED): qualquer mudança de hardware. O
-/// DirectShow não tem callback nativo, então é por aqui que a webcam é achada.
+/// Um aparelho entrou ou saiu (o `on_devices_change` do Aylis): qualquer mudança de hardware.
+/// O DirectShow não tem callback nativo, então é por aqui que a webcam é achada.
 pub fn on_device_node_change() {
-    log!("WM_DEVICECHANGE recebido (DBT_DEVNODES_CHANGED).");
+    log!("Aparelhos: o Windows avisou que um aparelho entrou ou saiu.");
     if recording_active() {
         // Marca pendente e aplica após o stop: monitor/webcam ficam bloqueados
         // durante a gravação, não há como refazer no meio.
