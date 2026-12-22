@@ -314,8 +314,21 @@ fn take_screenshot(it: &Item) {
         return;
     }
     let dir = recording::print_dir();
+    // Fora do Windows, o monitor do mouse sai da thread da tela (o `cursor_position` do Aylis).
+    #[cfg(not(windows))]
+    if matches!(it.target, ShotTarget::Monitor) {
+        let open = it.open_viewer;
+        screenshot::capture_cursor_monitor_async(move |shot| match shot {
+            Some(shot) => screenshot::deliver(shot, dir, open),
+            None => post_error(lang::tr("Não foi possível capturar a tela.")),
+        });
+        return;
+    }
     let fixed = match (it.target, it.area) {
+        #[cfg(windows)]
         (ShotTarget::Monitor, _) => Some(screenshot::cursor_monitor()),
+        #[cfg(not(windows))]
+        (ShotTarget::Monitor, _) => None,
         (ShotTarget::Area, Some(saved)) => match area::clamp_to_screen(saved) {
             Some(a) => Some(Some(a)),
             None => {
@@ -376,6 +389,7 @@ fn on_shot_done(done: Option<print_editor::ShotDone>) {
         print_editor::ShotAction::Save => screenshot::deliver(shot, recording::print_dir(), SHOT_OPEN.with(Cell::get)),
         print_editor::ShotAction::SaveOpen => screenshot::deliver(shot, recording::print_dir(), true),
         print_editor::ShotAction::Copy => screenshot::deliver_copy(shot),
+        print_editor::ShotAction::Pin => crate::print_pin::open(shot, true),
     }
 }
 

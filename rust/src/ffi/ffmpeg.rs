@@ -92,24 +92,32 @@ pub const OFFS_CODECCTX_HW_DEVICE_CTX: usize = 560;
 /// `hwaccel_flags`, `extra_hw_frames`). Conferido pela âncora: o
 /// `extra_hw_frames` (AVOption) cai em 572. Uma conta anterior pela vizinhança
 /// do `max_pixels` estava errada — ele fica em 792 (medido).
+#[cfg(windows)]
 pub const OFFS_CODECCTX_HW_FRAMES_CTX: usize = 552;
+#[cfg(windows)]
 pub const OFFS_CODECCTX_EXTRA_HW_FRAMES: usize = 572;
-/// `AVBufferRef.data` (estável: `AVBuffer *buffer; uint8_t *data; size_t size`).
-pub const OFFS_BUFREF_DATA: usize = 8;
-/// `AVHWDeviceContext` (avutil-59, sem o `internal` do 6.x): `type` em 8, `hwctx` em 16.
-pub const OFFS_HWDEV_TYPE: usize = 8;
-pub const OFFS_HWDEV_HWCTX: usize = 16;
-/// `AVHWFramesContext` (avutil-59): `device_ref` 8, `hwctx` 24, `initial_pool_size`
-/// 56, `format` 60, `sw_format` 64, `width` 68, `height` 72.
-pub const OFFS_HWFR_DEVICE_REF: usize = 8;
-pub const OFFS_HWFR_HWCTX: usize = 24;
-pub const OFFS_HWFR_POOL_SIZE: usize = 56;
-pub const OFFS_HWFR_FORMAT: usize = 60;
-pub const OFFS_HWFR_SW_FORMAT: usize = 64;
-pub const OFFS_HWFR_WIDTH: usize = 68;
-pub const OFFS_HWFR_HEIGHT: usize = 72;
-/// `AVD3D11VAFramesContext`: `texture` 0, `BindFlags` 8, `MiscFlags` 12.
-pub const OFFS_D3D11FR_BIND_FLAGS: usize = 8;
+/// As posições dos quadros na GPU (D3D11): só o Windows codifica e decodifica por ali.
+#[cfg(windows)]
+mod hw_offsets {
+    /// `AVBufferRef.data` (estável: `AVBuffer *buffer; uint8_t *data; size_t size`).
+    pub const OFFS_BUFREF_DATA: usize = 8;
+    /// `AVHWDeviceContext` (avutil-59, sem o `internal` do 6.x): `type` em 8, `hwctx` em 16.
+    pub const OFFS_HWDEV_TYPE: usize = 8;
+    pub const OFFS_HWDEV_HWCTX: usize = 16;
+    /// `AVHWFramesContext` (avutil-59): `device_ref` 8, `hwctx` 24, `initial_pool_size`
+    /// 56, `format` 60, `sw_format` 64, `width` 68, `height` 72.
+    pub const OFFS_HWFR_DEVICE_REF: usize = 8;
+    pub const OFFS_HWFR_HWCTX: usize = 24;
+    pub const OFFS_HWFR_POOL_SIZE: usize = 56;
+    pub const OFFS_HWFR_FORMAT: usize = 60;
+    pub const OFFS_HWFR_SW_FORMAT: usize = 64;
+    pub const OFFS_HWFR_WIDTH: usize = 68;
+    pub const OFFS_HWFR_HEIGHT: usize = 72;
+    /// `AVD3D11VAFramesContext`: `texture` 0, `BindFlags` 8, `MiscFlags` 12.
+    pub const OFFS_D3D11FR_BIND_FLAGS: usize = 8;
+}
+#[cfg(windows)]
+pub use hw_offsets::*;
 /// `AVFrame` (avutil-59), medidos em #51j.
 pub const OFFS_FRAME_SAMPLE_RATE: usize = 192;
 pub const OFFS_FRAME_CH_LAYOUT: usize = 408;
@@ -343,10 +351,15 @@ dll_api! {
     fn av_buffer_unref(buf: *mut *mut c_void);
     // Codificação por hardware com quadros D3D11 (motor de captura próprio):
     // device da NOSSA placa entregue ao FFmpeg + pool de quadros na GPU.
+    #[cfg_attr(not(windows), allow(dead_code))]
     fn av_hwdevice_ctx_alloc(device_type: c_int) -> *mut c_void;
+    #[cfg_attr(not(windows), allow(dead_code))]
     fn av_hwdevice_ctx_init(device_ref: *mut c_void) -> c_int;
+    #[cfg_attr(not(windows), allow(dead_code))]
     fn av_hwframe_ctx_alloc(device_ref: *mut c_void) -> *mut c_void;
+    #[cfg_attr(not(windows), allow(dead_code))]
     fn av_hwframe_ctx_init(frames_ref: *mut c_void) -> c_int;
+    #[cfg_attr(not(windows), allow(dead_code))]
     fn av_hwframe_get_buffer(frames_ref: *mut c_void, frame: *mut AVFrame, flags: c_int) -> c_int;
 }
 

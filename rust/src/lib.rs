@@ -146,6 +146,7 @@ modulos! {
     snap_windows,
     print_edit,
     print_editor,
+    print_pin,
 }
 
 // O passeio pelas telas (NOOBS_TOUR), para comparar com a versão anterior.

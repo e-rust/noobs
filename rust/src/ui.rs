@@ -75,6 +75,7 @@ struct WinState {
     /// A janela ainda não apareceu nenhuma vez.
     never_shown: bool,
     /// O HWND do aylis já foi visto (o registro das janelas e o raw input do teclado).
+    #[cfg(windows)]
     hwnd_seen: bool,
     /// /autostart sem bandeja: a 1ª exibição é minimizada.
     start_minimized: bool,

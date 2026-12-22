@@ -56,7 +56,52 @@ pub fn monitors_from_win_preview() -> Vec<CaptureMonitor> {
         .collect()
 }
 
-/// A miniatura RGB do monitor (vazia: sem captura aqui ainda).
-pub fn capture_monitor_rgb(_m: &MonitorInfo, _thumb_w: i32, _thumb_h: i32) -> Vec<u8> {
-    Vec::new()
+/// A miniatura RGB do monitor (`thumb_w`×`thumb_h`, esticada como a do Windows), pelo
+/// `capture_monitor` do Aylis (o `XGetImage` da janela raiz). Roda numa worker: o pedido vai
+/// para a tela e a worker espera a imagem. No Wayland fica vazia: lá a captura passa pelo
+/// portal, que perguntaria ao usuário a cada prévia.
+pub fn capture_monitor_rgb(m: &MonitorInfo, thumb_w: i32, thumb_h: i32) -> Vec<u8> {
+    if thumb_w <= 0 || thumb_h <= 0 || m.width <= 0 || m.height <= 0 || crate::capture::gpu::is_wayland() {
+        return Vec::new();
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    let index = m.index.max(0) as usize;
+    crate::mainthread::queue(move || {
+        crate::app_view::with_ui(move |ui| {
+            ui.capture_monitor(index, thumb_w as u32, move |_ui, result| {
+                let _ = tx.send(result.ok());
+            });
+        });
+    });
+    match rx.recv_timeout(std::time::Duration::from_secs(3)) {
+        Ok(Some(image)) => stretch_rgb(&image, thumb_w as usize, thumb_h as usize),
+        _ => Vec::new(),
+    }
+}
+
+/// A imagem em RGB do tamanho pedido, pelo ponto mais perto.
+fn stretch_rgb(image: &aylis::core::Image, tw: usize, th: usize) -> Vec<u8> {
+    use aylis::core::ImageSource;
+    let (iw, ih, pixels, bgra) = match image.source() {
+        ImageSource::Rgba { width, height, pixels } => (*width as usize, *height as usize, pixels, false),
+        ImageSource::Bgra { width, height, pixels } => (*width as usize, *height as usize, pixels, true),
+        _ => return Vec::new(),
+    };
+    if iw == 0 || ih == 0 || pixels.len() < iw * ih * 4 {
+        return Vec::new();
+    }
+    let mut out = Vec::with_capacity(tw * th * 3);
+    for y in 0..th {
+        let sy = (y * ih / th).min(ih - 1);
+        for x in 0..tw {
+            let sx = (x * iw / tw).min(iw - 1);
+            let p = &pixels[(sy * iw + sx) * 4..][..4];
+            if bgra {
+                out.extend_from_slice(&[p[2], p[1], p[0]]);
+            } else {
+                out.extend_from_slice(&[p[0], p[1], p[2]]);
+            }
+        }
+    }
+    out
 }

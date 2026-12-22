@@ -47,12 +47,32 @@ use crate::win_http::{self, AbortSlot, Request, Timeouts};
 use crate::{config, ffmpeg_ops, lang, log, mainthread, numbers_pt, win_proc};
 
 // --- o que se baixa (versões FIXAS, conferidas por SHA-256) ---
+#[cfg(windows)]
 const ENGINE_ZIP: &str = "audio-v0.8.1-bin-windows-x64-vulkan.zip";
+#[cfg(windows)]
 const ENGINE_URL: &str = "https://github.com/0xShug0/audio.cpp/releases/download/v0.8.1/audio-v0.8.1-bin-windows-x64-vulkan.zip";
+#[cfg(windows)]
 const ENGINE_SHA: &str = "c787971e025ba8ef900f0482a2cc36a049367081fe89f4841aae521a0b49de32";
+#[cfg(windows)]
 const ENGINE_SIZE: i64 = 58_059_664;
+#[cfg(windows)]
 const SERVER_EXE: &str = "audiocpp_server.exe";
+#[cfg(windows)]
 const CLI_EXE: &str = "audiocpp_cli.exe";
+// No Linux, o build Vulkan "portable" do Ubuntu (as bibliotecas dele vêm juntas). O SHA-256
+// é o que o GitHub publica para o arquivo. Sem espelho no Drive: só o do GitHub.
+#[cfg(not(windows))]
+const ENGINE_ZIP: &str = "audio-v0.8.1-bin-ubuntu-x64-vulkan-portable.tar.gz";
+#[cfg(not(windows))]
+const ENGINE_URL: &str = "https://github.com/0xShug0/audio.cpp/releases/download/v0.8.1/audio-v0.8.1-bin-ubuntu-x64-vulkan-portable.tar.gz";
+#[cfg(not(windows))]
+const ENGINE_SHA: &str = "63f778ef4c863ece0bca85b97c78e9629bd561724b1aa5330a9d47806608bbfa";
+#[cfg(not(windows))]
+const ENGINE_SIZE: i64 = 65_706_007;
+#[cfg(not(windows))]
+const SERVER_EXE: &str = "audiocpp_server";
+#[cfg(not(windows))]
+const CLI_EXE: &str = "audiocpp_cli";
 
 const ASR_FILE: &str = "qwen3-asr-1.7b-q8_0.gguf";
 const ASR_URL: &str = "https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/main/Qwen3-ASR-1.7B-GGUF/qwen3-asr-1.7b-q8_0.gguf";
@@ -151,8 +171,10 @@ const NO_MEMORY_TYPE: &str = "insufficient_memory";
 const DRIVE_URL: &str = "https://drive.usercontent.google.com/download?export=download&confirm=t&id=";
 const ASR_DRIVE_ID: &str = "1BF6NgHuCLrrSkn8xlSbaPe6WfECoYhTb";
 const ALIGN_DRIVE_ID: &str = "1jC-4mX6-TLZHUh8dL7rWLyGrJivL28kL";
+#[cfg(windows)]
 const ENGINE_MIRROR_SIZE: i64 = 167_614_090;
 
+#[cfg(windows)]
 struct MirrorFile {
     path: &'static str,
     id: &'static str,
@@ -160,6 +182,7 @@ struct MirrorFile {
     sha: &'static str,
 }
 
+#[cfg(windows)]
 const ENGINE_MIRROR: [MirrorFile; 14] = [
     MirrorFile { path: "audiocpp_server.exe", id: "1EH-dt419IuyxIEcg-3QvFpTRQwvoViXE", size: 87_112_704, sha: "737ae419af34bfe31764cd7741fb227e3d7764e23a34224db8cce611c0f5d4c2" },
     MirrorFile { path: "audiocpp_cli.exe", id: "1u4BntT8rF4SSVEl9Jvjg54vCUvcfnZXw", size: 79_118_336, sha: "7256d03a7e708a30d4c6dbf9865425ffb6004a4c46126fb9a2350fc00ae0f713" },
@@ -490,8 +513,19 @@ fn extract_engine(zip_path: &Path) -> Res {
     let tmp = root_dir().join("audiocpp.tmp");
     let _ = std::fs::remove_dir_all(&tmp);
     let file = std::fs::File::open(zip_path).map_err(|e| extract_err(&e.to_string()))?;
-    let mut archive = zip::ZipArchive::new(file).map_err(|e| extract_err(&e.to_string()))?;
-    archive.extract(&tmp).map_err(|e| extract_err(&e.to_string()))?;
+    #[cfg(windows)]
+    {
+        let mut archive = zip::ZipArchive::new(file).map_err(|e| extract_err(&e.to_string()))?;
+        archive.extract(&tmp).map_err(|e| extract_err(&e.to_string()))?;
+    }
+    // O `.tar.gz` do Linux: as permissões (o `+x` dos executáveis) e os links das
+    // bibliotecas vêm como estão no pacote.
+    #[cfg(not(windows))]
+    {
+        let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(std::io::BufReader::new(file)));
+        archive.set_preserve_permissions(true);
+        archive.unpack(&tmp).map_err(|e| extract_err(&e.to_string()))?;
+    }
     // O zip traz os executáveis na raiz; se um dia vier numa subpasta, acha a pasta do
     // servidor em vez de falhar.
     let src = if tmp.join(SERVER_EXE).exists() {
@@ -511,7 +545,8 @@ fn extract_engine(zip_path: &Path) -> Res {
 
 /// O motor pelo Google Drive, arquivo a arquivo (o Drive não tem o zip). Pasta própria:
 /// o `extract_engine` apaga a `audiocpp.tmp`, e o que o espelho já baixou tem de sobrar
-/// para retomar.
+/// para retomar. Só o do Windows está no Drive.
+#[cfg(windows)]
 fn fetch_engine_mirror() -> Res {
     let tmp = root_dir().join("audiocpp.mirror");
     let scale = ENGINE_SIZE as f64 / ENGINE_MIRROR_SIZE as f64;
@@ -547,7 +582,15 @@ fn with_mirror(primary: Res, what: &str, mirror: impl FnOnce() -> Res) -> Res {
 /// `Vulkan:0 "AMD Radeon RX 9070 XT" [GPU]`. Sem Vulkan, roda na CPU — funciona, só que
 /// ~10× mais devagar. Devolve `(backend, device)`.
 fn detect_device() -> Res<(String, String)> {
+    #[cfg(windows)]
     let (code, output) = win_proc::run_hidden(&engine_dir().join(CLI_EXE).to_string_lossy(), "--list-devices", 60_000);
+    // No Linux, as bibliotecas do motor ficam na pasta dele.
+    #[cfg(not(windows))]
+    let (code, output) = win_proc::run_hidden(
+        "env",
+        &format!("LD_LIBRARY_PATH='{}' '{}' --list-devices", engine_dir().to_string_lossy(), engine_dir().join(CLI_EXE).to_string_lossy()),
+        60_000,
+    );
     log!("LocalAsr: --list-devices saiu com {code}");
     // -1/erro de carga: o executável nem abriu (tipicamente falta a vulkan-1.dll, que
     // vem com o driver de vídeo).
@@ -576,7 +619,10 @@ fn install_worker() {
                 set_install_progress("extracting", ENGINE_SIZE);
                 r = extract_engine(&zip);
             }
+            #[cfg(windows)]
             with_mirror(r, "o motor", fetch_engine_mirror)?;
+            #[cfg(not(windows))]
+            r?;
         }
         // Modelos: o .part que parou no meio pelo HuggingFace continua pelo Drive — são
         // os mesmos bytes.
@@ -680,23 +726,127 @@ static SERVER: Mutex<Server> = Mutex::new(Server { proc: 0, port: 0 });
 /// sobraria um processo segurando 4 GB de VRAM.
 static JOB: Mutex<usize> = Mutex::new(0);
 
-// Fora do Windows o servidor local ainda não sobe (o binário publicado é do Windows): a
-// transcrição local volta com o erro de início do servidor.
+// Fora do Windows: o processo do servidor fica aqui (o `Server::proc` guarda o pid, só para
+// saber que há um). No lugar do Job Object, o `PR_SET_PDEATHSIG`: o servidor recebe SIGKILL
+// quando o NoOBS morre, de qualquer jeito.
 #[cfg(not(windows))]
-fn process_alive(_s: &Server) -> bool {
-    false
-}
+static CHILD: Mutex<Option<std::process::Child>> = Mutex::new(None);
 
 #[cfg(not(windows))]
+fn process_alive(s: &Server) -> bool {
+    s.proc != 0 && CHILD.lock().unwrap().as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(None)))
+}
+
+/// Caller segura o lock do servidor.
+#[cfg(not(windows))]
 fn stop_server_locked(s: &mut Server) {
+    if let Some(mut child) = CHILD.lock().unwrap().take() {
+        if matches!(child.try_wait(), Ok(None)) {
+            let _ = child.kill();
+            let _ = child.wait();
+            log!("LocalAsr: servidor encerrado.");
+        }
+    }
     s.proc = 0;
     s.port = 0;
 }
 
+/// Abre `cmd` numa thread que nunca termina: o `PR_SET_PDEATHSIG` vale para a THREAD que criou
+/// o processo, e a da fila de transcrição acaba antes do NoOBS (levaria o servidor junto).
 #[cfg(not(windows))]
-fn ensure_server(_cancel: Option<&dyn Fn() -> bool>) -> Res {
-    log::log("LocalAsr: o servidor local ainda nao existe nesta plataforma.");
-    Err(server_start_err())
+fn spawn_from_lasting_thread(cmd: std::process::Command) -> std::io::Result<std::process::Child> {
+    use std::sync::mpsc::{channel, Sender};
+    type Job = (std::process::Command, Sender<std::io::Result<std::process::Child>>);
+    static SPAWNER: Mutex<Option<Sender<Job>>> = Mutex::new(None);
+    let gone = || std::io::Error::other("a thread que abre o servidor parou");
+    let (reply, answer) = channel();
+    {
+        let mut spawner = SPAWNER.lock().unwrap();
+        if spawner.is_none() {
+            let (tx, rx) = channel::<Job>();
+            std::thread::Builder::new().name("asr-spawn".into()).spawn(move || {
+                for (mut cmd, reply) in rx {
+                    let _ = reply.send(cmd.spawn());
+                }
+            })?;
+            *spawner = Some(tx);
+        }
+        spawner.as_ref().ok_or_else(gone)?.send((cmd, reply)).map_err(|_| gone())?;
+    }
+    answer.recv().map_err(|_| gone())?
+}
+
+#[cfg(not(windows))]
+fn ensure_server(cancel: Option<&dyn Fn() -> bool>) -> Res {
+    use std::os::unix::process::CommandExt;
+    use std::time::Duration;
+    let mut s = SERVER.lock().unwrap();
+    if process_alive(&s) && health_ok(s.port) {
+        return Ok(());
+    }
+    stop_server_locked(&mut s);
+    s.port = free_port();
+    if s.port == 0 {
+        return Err(server_start_err());
+    }
+    let backend = config::get_config_str("localAsrBackend", "vulkan");
+    write_server_config(s.port, &backend);
+    // stdout/stderr no log: é onde o audio.cpp diz POR QUE não subiu.
+    let log_file = std::fs::File::create(log_path()).ok();
+    let (out, err) = match log_file.as_ref().and_then(|f| Some((f.try_clone().ok()?, f.try_clone().ok()?))) {
+        Some((o, e)) => (std::process::Stdio::from(o), std::process::Stdio::from(e)),
+        None => (std::process::Stdio::null(), std::process::Stdio::null()),
+    };
+    let mut cmd = std::process::Command::new(engine_dir().join(SERVER_EXE));
+    cmd.arg("--config")
+        .arg(root_dir().join("server.json"))
+        .arg("--no-ui")
+        .current_dir(engine_dir())
+        .env("LD_LIBRARY_PATH", engine_dir())
+        .stdin(std::process::Stdio::null())
+        .stdout(out)
+        .stderr(err);
+    // SAFETY: só o `prctl`, que pode ser chamado entre o fork e o exec.
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+            Ok(())
+        });
+    }
+    let child = match spawn_from_lasting_thread(cmd) {
+        Ok(c) => c,
+        Err(e) => {
+            log!("LocalAsr: o servidor nao abriu ({e}).");
+            return Err(server_start_err());
+        }
+    };
+    s.proc = child.id() as usize;
+    *CHILD.lock().unwrap() = Some(child);
+    log!("LocalAsr: servidor iniciando na porta {} ({backend}).", s.port);
+
+    let start = Instant::now();
+    loop {
+        if SHUTTING_DOWN.load(Ordering::SeqCst) || cancel.is_some_and(|c| c()) {
+            stop_server_locked(&mut s);
+            return Err(Fail::Canceled);
+        }
+        let exited = CHILD.lock().unwrap().as_mut().and_then(|c| c.try_wait().ok().flatten());
+        if let Some(status) = exited {
+            log!("LocalAsr: servidor terminou ao subir ({status}). Ver {}", log_path().display());
+            stop_server_locked(&mut s);
+            return Err(server_start_err());
+        }
+        if health_ok(s.port) {
+            break;
+        }
+        if start.elapsed() > Duration::from_millis(SERVER_START_TIMEOUT_MS) {
+            stop_server_locked(&mut s);
+            return Err(server_start_err());
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    touch();
+    Ok(())
 }
 
 #[cfg(windows)]

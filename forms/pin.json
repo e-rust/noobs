@@ -1,0 +1,61 @@
+{
+  "aylis": 1,
+  "root": {
+    "class": "Form",
+    "name": "frmPin",
+    "caption": "NoOBS - print fixado",
+    "position": "designed",
+    "border_style": "none",
+    "window_corners": "square",
+    "topmost": true,
+    "show_in_taskbar": false,
+    "key_preview": true,
+    "physical_pixels": true,
+    "activate_on_show": false,
+    "close_action": "free",
+    "width": 400,
+    "height": 300,
+    "fill": "#000000",
+    "children": [
+      {
+        "class": "WindowSettings",
+        "name": "wsPin",
+        "animation": false,
+        "alt_tab": false
+      },
+      {
+        "class": "Image",
+        "name": "imgPin",
+        "fit": "stretch",
+        "align": "client",
+        "cursor": "move"
+      },
+      {
+        "class": "Rectangle",
+        "name": "recPin",
+        "fill": "transparent",
+        "stroke": "primary",
+        "stroke_width": 1,
+        "radius": 0,
+        "align": "client",
+        "hit_test": false
+      },
+      {
+        "class": "Button",
+        "name": "btnPinClose",
+        "icon": "fluent:dismiss",
+        "icon_size": 14,
+        "left": 368,
+        "top": 4,
+        "width": 28,
+        "height": 28,
+        "anchors": ["top", "right"],
+        "visible": false,
+        "can_focus": false,
+        "tab_stop": false,
+        "fill": "black/70",
+        "hint": "Fechar (Esc)"
+      }
+    ]
+  }
+}

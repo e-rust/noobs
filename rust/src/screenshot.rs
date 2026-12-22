@@ -93,11 +93,19 @@ pub fn virtual_screen() -> AreaRect {
     AreaRect { x: l, y: t, w: r - l, h: b - t }
 }
 
-/// Fora do Windows não há a posição do mouse fora da janela (o Wayland não diz): o primeiro
-/// monitor.
+/// Fora do Windows, o print do monitor onde está o mouse, pelo `cursor_position` do Aylis (na
+/// thread da tela). Onde o sistema não diz a posição (o Wayland, fora das janelas do app), o
+/// primeiro monitor.
 #[cfg(not(windows))]
-pub fn cursor_monitor() -> Option<AreaRect> {
-    crate::win_preview::enumerate_monitors().first().map(|m| AreaRect { x: m.x, y: m.y, w: m.width, h: m.height })
+pub fn capture_cursor_monitor_async(done: impl FnOnce(Option<Shot>) + 'static) {
+    crate::app_view::with_ui(move |ui| {
+        let index = ui.cursor_position().and_then(|c| c.monitor).unwrap_or(0);
+        let rect = ui.monitors().get(index).map(|m| AreaRect { x: m.x, y: m.y, w: m.width as i32, h: m.height as i32 });
+        match rect {
+            Some(r) => capture_monitors(r, Box::new(done)),
+            None => done(None),
+        }
+    });
 }
 
 /// O print de `r` (coordenadas de tela), entregue a `done` na thread da tela. No Windows sai

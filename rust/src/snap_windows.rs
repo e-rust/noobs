@@ -48,6 +48,7 @@ fn contains(r: AreaRect, x: i32, y: i32) -> bool {
 }
 
 /// O pedaço de `a` dentro de `b`; `None` se for pequeno demais.
+#[cfg(windows)]
 fn clip(a: AreaRect, b: AreaRect) -> Option<AreaRect> {
     let (x, y) = (a.x.max(b.x), a.y.max(b.y));
     let (w, h) = ((a.x + a.w).min(b.x + b.w) - x, (a.y + a.h).min(b.y + b.h) - y);
@@ -180,6 +181,7 @@ fn class_name(h: HWND) -> String {
 }
 
 /// Quantas janelas (as da frente) vão ao log a cada print.
+#[cfg(windows)]
 const LOGGED: usize = 12;
 
 #[cfg(windows)]

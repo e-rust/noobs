@@ -11,7 +11,9 @@
 //!   desenhar);
 //! * `lyShotTexts`: os textos, cada um um `Memo` só texto (`plain`) que cresce com o que se
 //!   digita (`auto_size`), recortados na área escolhida (a camada anda com ela). O Memo traz
-//!   o cursor, a seleção, os atalhos (setas, Home, End, Ctrl+A/C/X/V/Z...) e o menu de texto;
+//!   o cursor, a seleção, os atalhos (setas, Home, End, Ctrl+A/C/X/V/Z...) e o menu de texto.
+//!   Terminado, o mouse nele é do palco: arrastar o move e o clique volta a editar; digitando,
+//!   ele se move pela moldura tracejada;
 //! * `pnlShotBar`: a barra (Lápis, Linha, Seta, Retângulo, Marca-texto, Texto, Ponteiro | cor
 //!   (com o Ponteiro, qual ponteiro), − tamanho + | Desfazer | Copiar, Salvar, Fechar) e o
 //!   seletor de cores (ou de ponteiros), desenhados aqui.
@@ -33,7 +35,7 @@
 //!
 //! Teclado (o form vê antes, `key_preview`): Esc cancela (com o seletor aberto, fecha ele;
 //! digitando, termina o texto); Enter salva (digitando, termina o texto; Shift+Enter, nova
-//! linha); Ctrl+C copia; Ctrl+Z desfaz a última marca; Ctrl+B, Ctrl+I e Ctrl+S trocam o
+//! linha); Ctrl+C copia; Ctrl+P fixa o print na tela; Ctrl+Z desfaz a última marca; Ctrl+B, Ctrl+I e Ctrl+S trocam o
 //! negrito, o itálico e o sublinhado do texto. A roda do mouse (ou − e +): a espessura, o
 //! tamanho da fonte ou o do ponteiro; com o Ponteiro, o Shift+roda gira de 15 em 15°. A
 //! ferramenta, a cor, os tamanhos, o estilo e o ponteiro (qual, tamanho e giro) ficam no config.
@@ -65,6 +67,8 @@ pub enum ShotAction {
     SaveOpen,
     /// Só a área de transferência, sem arquivo.
     Copy,
+    /// Fixar na tela, por cima das outras janelas ([`crate::print_pin`]), sem arquivo.
+    Pin,
 }
 
 /// O print pronto: a área (coordenadas da tela) e a imagem dela com as marcas (RGBA).
@@ -131,7 +135,8 @@ impl Tool {
 }
 
 /// Os ícones da barra (traço, grade 24).
-const ICONS: [(&str, &str); 17] = [
+const ICONS: [(&str, &str); 18] = [
+    ("shot-pin", "M12 17v5 M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"),
     ("shot-select-text", "M5 3a2 2 0 0 0-2 2 M19 3a2 2 0 0 1 2 2 M21 19a2 2 0 0 1-2 2 M5 21a2 2 0 0 1-2-2 M9 3h1 M9 21h1 M14 3h1 M14 21h1 M3 9v1 M21 9v1 M3 14v1 M21 14v1 M7 8h10 M7 12h10 M7 16h6"),
     ("shot-save-copy", "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z M14 2v6h6 M12 12v6 M9 15h6"),
     ("shot-pen", "M21.17 6.81a2.82 2.82 0 0 0-3.99-3.99L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.62l4.35-1.32a2 2 0 0 0 .83-.5z"),
@@ -233,6 +238,8 @@ enum ShotButton {
     Size,
     Bigger,
     Copy,
+    /// Fixar o print na tela, por cima das outras janelas.
+    Pin,
     /// Salvar e abrir no visualizador.
     SaveOpen,
     Save,
@@ -330,11 +337,25 @@ struct TextMark {
     style: i32,
 }
 
-/// Uma marca na ordem em que foi feita: um desenho ou um texto.
+/// O que foi feito, em ordem: um desenho, um texto ou um texto levado para outro lugar (só para
+/// o Desfazer: quanto o Memo andou).
 #[derive(Debug, Clone, PartialEq)]
 enum Item {
     Mark(an::Mark),
     Text(TextMark),
+    Moved { memo: ComponentId, dx: f32, dy: f32 },
+}
+
+/// Um texto pego com o mouse: soltar sem arrastar volta a editá-lo; arrastando, ele vai junto.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct TextGrab {
+    memo: ComponentId,
+    /// Onde o mouse apertou e onde o Memo estava (na camada dos textos).
+    from: PointF,
+    at: (f32, f32),
+    moved: bool,
+    /// Pego pela moldura enquanto era digitado: ao soltar, a digitação continua.
+    typing: bool,
 }
 
 /// O texto do print ([`crate::ocr`]), lido numa thread quando o editor abre.
@@ -424,6 +445,12 @@ struct State {
     prefs: bool,
     /// O texto sendo digitado (o Memo com o foco).
     typing: Option<ComponentId>,
+    /// A moldura do texto sendo digitado (form): arrastar por ela move o texto.
+    text_box: Option<RectF>,
+    /// O texto que acabou de perder o foco: o clique no palco tira o foco antes de chegar, e é
+    /// por ele que se sabe que a moldura pega era a do texto em edição.
+    left: Option<(ComponentId, RectF)>,
+    text_grab: Option<TextGrab>,
     /// Onde a camada dos textos está (a área quando ela foi posta).
     texts_at: (f32, f32),
     bar: Option<Bar>,
@@ -650,6 +677,7 @@ fn refit(ui: &mut Ui) {
         s.drawing = None;
         s.stroke = None;
         s.adjust = None;
+        s.text_grab = None;
         s.pointer_at = None;
         if s.anchor.take().is_some() {
             s.sel = s.prev_sel.take();
@@ -664,6 +692,10 @@ fn refit(ui: &mut Ui) {
                 Item::Text(t) => {
                     t.size *= f;
                     texts.push(*t);
+                }
+                Item::Moved { dx, dy, .. } => {
+                    *dx *= f;
+                    *dy *= f;
                 }
             }
         }
@@ -773,6 +805,9 @@ fn reset(s: &mut State) {
     s.stroke = None;
     s.adjust = None;
     s.typing = None;
+    s.text_box = None;
+    s.left = None;
+    s.text_grab = None;
     s.texts_at = (0.0, 0.0);
     s.bar = None;
     s.picker = false;
@@ -1066,7 +1101,7 @@ fn cancel(ui: &mut Ui) {
 /// sem a moldura, a barra e o cursor).
 fn finish(ui: &mut Ui, action: ShotAction) {
     end_typing(ui);
-    let (sel, origin, form, bar, n, edit) = with(|s| (s.sel, s.origin, s.form, s.bar_id, s.items.len(), s.edit));
+    let (sel, origin, form, bar, n, edit) = with(|s| (s.sel, s.origin, s.form, s.bar_id, s.items.iter().filter(|i| !matches!(i, Item::Moved { .. })).count(), s.edit));
     let (Some(sel), Some(form)) = (sel, form) else { return };
     with(|s| {
         s.exporting = true;
@@ -1175,7 +1210,7 @@ fn size_label(s: &State) -> String {
 
 /// Monta a barra (com a área escolhida), colada embaixo da área (em cima, ou dentro, sem
 /// espaço), alinhada à direita dela: [ferramentas] | [cor ▾  − 4 px +] | [Desfazer] |
-/// [Copiar Salvar-e-abrir Salvar Fechar]. Com o seletor de cores aberto, ele vai embaixo da barra (ou em cima).
+/// [Copiar Fixar Salvar-e-abrir Salvar Fechar]. Com o seletor de cores aberto, ele vai embaixo da barra (ou em cima).
 fn layout_bar(s: &State) -> Option<Bar> {
     let sel = s.sel.filter(|_| s.editing)?;
     let k = s.k;
@@ -1199,6 +1234,7 @@ fn layout_bar(s: &State) -> Option<Bar> {
         It::B(ShotButton::Undo, h),
         It::Sep,
         It::B(ShotButton::Copy, h),
+        It::B(ShotButton::Pin, h),
         It::B(ShotButton::SaveOpen, h),
         It::B(ShotButton::Save, h),
         It::B(ShotButton::Cancel, h),
@@ -1279,7 +1315,7 @@ fn tip_key(s: &State, b: ShotButton) -> Option<&'static str> {
         ShotButton::Tool(Tool::Arrow) => "Seta",
         ShotButton::Tool(Tool::Rect) => "Retângulo",
         ShotButton::Tool(Tool::Marker) => "Marca-texto",
-        ShotButton::Tool(Tool::Text) => "Texto",
+        ShotButton::Tool(Tool::Text) => "Texto (arraste um já escrito para mover)",
         ShotButton::Tool(Tool::Pointer) => "Ponteiro do mouse",
         // O texto todo não tem botão: o Ctrl+Shift+C, que a dica conta.
         ShotButton::Tool(Tool::Ocr) => match s.ocr {
@@ -1300,6 +1336,7 @@ fn tip_key(s: &State, b: ShotButton) -> Option<&'static str> {
         }
         ShotButton::Cancel => "Cancelar (Esc)",
         ShotButton::Copy => "Copiar (Ctrl+C)",
+        ShotButton::Pin => "Fixar na tela (Ctrl+P)",
         ShotButton::SaveOpen if s.edit.is_some() => "Salvar como cópia (Shift+Enter)",
         ShotButton::SaveOpen => "Salvar e abrir (Shift+Enter)",
         ShotButton::Save => "Salvar (Enter)",
@@ -1406,6 +1443,56 @@ fn place_texts(ui: &mut Ui) {
     }
     with(|s| s.texts_at = (sel.x, sel.y));
     ui.invalidate();
+    update_text_box(ui);
+}
+
+/// Onde o Memo `memo` está no form.
+fn memo_rect(ui: &Ui, memo: ComponentId) -> Option<RectF> {
+    let at = with(|s| s.texts_at);
+    ui.control(memo).map(|c| RectF::new(c.left() + at.0, c.top() + at.1, c.width(), c.height()))
+}
+
+/// A moldura do texto sendo digitado acompanha o Memo (ou some, sem texto em edição).
+fn update_text_box(ui: &mut Ui) {
+    let (typing, k) = with(|s| (s.typing, s.k));
+    let new = typing.and_then(|m| memo_rect(ui, m)).map(|r| r.inflate(sx(k, 6.0)));
+    let old = with(|s| std::mem::replace(&mut s.text_box, new));
+    if old != new {
+        for r in old.into_iter().chain(new) {
+            damage_stage_part(ui, r.inflate(2.0));
+        }
+    }
+}
+
+/// O texto sob `p` (form), o de cima primeiro, dentro da área escolhida.
+fn text_under(ui: &Ui, p: PointF) -> Option<ComponentId> {
+    let memos: Vec<ComponentId> = with(|s| {
+        if !s.editing || !s.sel.is_some_and(|r| r.contains(p)) {
+            return Vec::new();
+        }
+        s.items.iter().rev().filter_map(|i| if let Item::Text(t) = i { Some(t.memo) } else { None }).collect()
+    });
+    memos.into_iter().find(|&m| memo_rect(ui, m).is_some_and(|r| r.contains(p)))
+}
+
+/// Leva o Memo para `x`, `y` (na camada dos textos).
+fn put_text(ui: &mut Ui, memo: ComponentId, x: f32, y: f32) {
+    if let Some(cb) = ui.control_mut(memo) {
+        cb.set_position(x, y);
+    }
+    ui.invalidate();
+    update_text_box(ui);
+}
+
+/// Volta a digitar no texto `memo`, com o cursor no fim.
+fn edit_text(ui: &mut Ui, memo: ComponentId) {
+    if !ui.contains(memo) {
+        return;
+    }
+    let end = memo_text(ui, memo).chars().count() as i64;
+    ui.set_focus(memo);
+    let _ = ui.set_prop(memo, "sel_start", end);
+    let _ = ui.set_prop(memo, "sel_length", 0i64);
 }
 
 /// Remonta a barra e a dica pelo estado e repinta.
@@ -1545,6 +1632,12 @@ fn paint_stage(canvas: &mut dyn Canvas, ctx: &PaintCtx<'_>) {
             return;
         }
         let k = s.k;
+        // A moldura do texto sendo digitado: arrastar por ela move o texto.
+        if let Some(b) = s.text_box {
+            let dash = sx(k, 3.0).max(2.0);
+            canvas.stroke_rect(b.inflate(-0.5), sx(k, 3.0), &aylis::prelude::Stroke::new(Color::rgba(0x20, 0x20, 0x20, 200), 1.0));
+            canvas.stroke_rect(b.inflate(-0.5), sx(k, 3.0), &aylis::prelude::Stroke::new(Color::WHITE, 1.0).dashed(vec![dash, dash]));
+        }
         // A borda tracejada por fora da área: um fio escuro com traços brancos.
         let edge = r.inflate(0.5);
         canvas.stroke_rect(edge, 0.0, &aylis::prelude::Stroke::new(Color::rgb(0x20, 0x20, 0x20), 1.0));
@@ -1620,6 +1713,7 @@ fn paint_bar(canvas: &mut dyn Canvas, ctx: &PaintCtx<'_>) {
                 ShotButton::Undo => Some(("shot-undo", ICON)),
                 // Apagado enquanto lê o texto (ou sem OCR).
                 ShotButton::Copy => Some(("shot-copy", ICON)),
+                ShotButton::Pin => Some(("shot-pin", ICON)),
                 ShotButton::SaveOpen => Some((if s.edit.is_some() { "shot-save-copy" } else { "shot-open" }, ICON)),
                 ShotButton::Save => Some(("shot-save", WHITE)),
                 ShotButton::Cancel => Some(("shot-close", ICON)),
@@ -1761,6 +1855,7 @@ fn new_text(ui: &mut Ui, p: PointF) {
     });
     ui.invalidate();
     ui.set_focus(memo);
+    update_text_box(ui);
     refresh_bar(ui);
 }
 
@@ -1785,22 +1880,32 @@ fn text_entered(ui: &mut Ui, memo: ComponentId) {
         true
     });
     if known {
+        // Digitando, o mouse é do Memo (o cursor, a seleção).
+        let _ = ui.set_prop(memo, "hit_test", true);
+        update_text_box(ui);
         refresh_bar(ui);
     }
 }
 
-/// Termina o texto `memo`: sem a seleção; vazio, ele sai.
+/// Termina o texto `memo`: sem a seleção, e o mouse nele passa a ser do palco (clicar volta a
+/// editar, arrastar move); vazio, ele sai.
 fn finish_text(ui: &mut Ui, memo: ComponentId) {
     let _ = ui.set_prop(memo, "sel_length", 0i64);
+    let _ = ui.set_prop(memo, "hit_test", false);
     let empty = memo_text(ui, memo).trim().is_empty();
     with(|s| {
         if s.typing == Some(memo) {
             s.typing = None;
         }
         if empty {
-            s.items.retain(|i| !matches!(i, Item::Text(t) if t.memo == memo));
+            s.items.retain(|i| match i {
+                Item::Text(t) => t.memo != memo,
+                Item::Moved { memo: m, .. } => *m != memo,
+                Item::Mark(_) => true,
+            });
         }
     });
+    update_text_box(ui);
     if empty && ui.contains(memo) {
         ui.free(memo);
         ui.invalidate();
@@ -1831,10 +1936,13 @@ fn wire_memo(ui: &mut Ui, memo: ComponentId) {
     on(ui, memo, "on_enter", move |ui, _, _| text_entered(ui, memo));
     on(ui, memo, "on_exit", move |ui, _, _| {
         if with(|s| s.open && s.typing == Some(memo)) {
+            with(|s| s.left = s.text_box.map(|b| (memo, b)));
             finish_text(ui, memo);
             refresh_bar(ui);
         }
     });
+    // O Memo cresce com o texto e com o tamanho da fonte: a moldura vai junto.
+    on(ui, memo, "on_resize", |ui, _, _| update_text_box(ui));
     on(ui, memo, "on_wheel", |ui, _, args| {
         if let EventArgs::Wheel(e) = args {
             wheel_steps(ui, wheel_notches(e));
@@ -1887,6 +1995,11 @@ fn undo(ui: &mut Ui) {
             if ui.contains(t.memo) {
                 ui.free(t.memo);
                 ui.invalidate();
+            }
+        }
+        Some(Item::Moved { memo, dx, dy }) => {
+            if let Some((x, y)) = ui.control(memo).map(|c| (c.left(), c.top())) {
+                put_text(ui, memo, x - dx, y - dy);
             }
         }
         None => {}
@@ -1988,6 +2101,7 @@ fn run_button(ui: &mut Ui, b: ShotButton, p: PointF) {
     match b {
         ShotButton::Cancel => cancel(ui),
         ShotButton::Copy => finish(ui, ShotAction::Copy),
+        ShotButton::Pin => finish(ui, ShotAction::Pin),
         ShotButton::SaveOpen => finish(ui, ShotAction::SaveOpen),
         ShotButton::Save => finish(ui, ShotAction::Save),
         ShotButton::Tool(t) => {
@@ -2086,7 +2200,7 @@ fn snap_chain(s: &State, p: PointF) -> Vec<AreaRect> {
 /// A área do encaixe com o mouse em `p`. `None`: uma área já escolhida, ou um arrasto ou um
 /// texto em andamento.
 fn snap_rect(s: &State, p: PointF) -> Option<RectF> {
-    let busy = s.anchor.is_some() || s.drawing.is_some() || s.stroke.is_some() || s.adjust.is_some() || s.typing.is_some() || s.picker;
+    let busy = s.anchor.is_some() || s.drawing.is_some() || s.stroke.is_some() || s.adjust.is_some() || s.text_grab.is_some() || s.typing.is_some() || s.picker;
     if busy || s.snap_off || s.editing {
         return None;
     }
@@ -2179,7 +2293,8 @@ fn stage_down(ui: &mut Ui, e: &PointerEvent) {
         return;
     }
     let p = e.position;
-    let busy = with(|s| s.anchor.is_some() || s.drawing.is_some() || s.stroke.is_some() || s.adjust.is_some() || s.hue_drag);
+    let left = with(|s| s.left.take());
+    let busy = with(|s| s.anchor.is_some() || s.drawing.is_some() || s.stroke.is_some() || s.adjust.is_some() || s.text_grab.is_some() || s.hue_drag);
     if busy {
         return;
     }
@@ -2203,6 +2318,18 @@ fn stage_down(ui: &mut Ui, e: &PointerEvent) {
     // clicada: soltar sem arrastar a escolhe; arrastando, junta as do arrasto, e sem nada a de
     // antes volta.
     let snap_at = with(|s| snap_target(s, p)).filter(|_| editing && sel.is_some() && shift_held(e.modifiers.shift));
+    // Um texto já escrito (com qualquer ferramenta), ou a moldura do que estava sendo digitado:
+    // arrastar o leva; o clique volta a editar. As alças da área valem mais.
+    if snap_at.is_none() && sel.is_some_and(|r| handle_at(r, p, k).is_none()) {
+        let framed = left.filter(|(m, b)| b.contains(p) && ui.contains(*m)).map(|(m, _)| m);
+        if let Some(memo) = framed.or_else(|| text_under(ui, p)) {
+            end_typing(ui);
+            if let Some(at) = ui.control(memo).map(|c| (c.left(), c.top())) {
+                with(|s| s.text_grab = Some(TextGrab { memo, from: p, at, moved: false, typing: framed.is_some() }));
+                return;
+            }
+        }
+    }
     // Uma alça (com qualquer ferramenta) puxa os lados; dentro, sem ferramenta, arrastar
     // move a área inteira (com o Shift, sobre uma janela, vale o encaixe).
     let grab = sel.filter(|_| editing).and_then(|r| handle_at(r, p, k).or_else(|| (tool.is_none() && snap_at.is_none() && r.contains(p)).then_some(Grab::Move)).map(|g| (g, r)));
@@ -2302,6 +2429,18 @@ fn cursor_at(p: PointF) -> &'static str {
 fn stage_move(ui: &mut Ui, e: &PointerEvent) {
     let p = e.position;
     expire_notice(ui);
+    with(|s| s.left = None);
+    // Levando um texto: o ponto pego não sai da área (o texto fica sempre ao alcance).
+    if let Some((mut g, sel, k)) = with(|s| Some((s.text_grab?, s.sel?, s.k))) {
+        if !g.moved && (p.x - g.from.x).abs().max((p.y - g.from.y).abs()) < sx(k, 4.0) {
+            return;
+        }
+        g.moved = true;
+        with(|s| s.text_grab = Some(g));
+        let to = PointF::new(p.x.clamp(sel.x, sel.right()), p.y.clamp(sel.y, sel.bottom()));
+        put_text(ui, g.memo, g.at.0 + to.x - g.from.x, g.at.1 + to.y - g.from.y);
+        return;
+    }
     // Selecionando o texto: até a palavra sob o mouse.
     if with(|s| s.text_anchor.is_some()) {
         select_text_to(ui, p);
@@ -2363,16 +2502,19 @@ fn stage_move(ui: &mut Ui, e: &PointerEvent) {
     }
     snap_to(ui, p, shift_held(e.modifiers.shift));
     // A prévia do Ponteiro segue o mouse dentro da área (fora dela e nas alças, some).
-    let inside = with(|s| s.tool == Some(Tool::Pointer) && s.sel.filter(|_| s.editing).is_some_and(|r| r.contains(p) && handle_at(r, p, s.k).is_none()));
+    let on_text = with(|s| s.text_box.is_some_and(|b| b.contains(p))) || text_under(ui, p).is_some();
+    let on_handle = with(|s| s.sel.is_some_and(|r| handle_at(r, p, s.k).is_some()));
+    let inside = !on_text && !on_handle && with(|s| s.tool == Some(Tool::Pointer) && s.sel.filter(|_| s.editing).is_some_and(|r| r.contains(p)));
     move_preview(ui, inside.then_some(p));
-    set_cursor(ui, cursor_at(p));
+    // Sobre um texto já escrito, ou a moldura do que se digita: dá para arrastar.
+    set_cursor(ui, if on_text && !on_handle { "move" } else { cursor_at(p) });
 }
 
 fn stage_up(ui: &mut Ui, e: &PointerEvent) {
     log_pointer("soltou", e);
     if e.button == PointerButton::Secondary {
         // Com a área escolhida, o botão direito abre o seletor de cores ali.
-        let (editing, busy) = with(|s| (s.editing && s.sel.is_some(), s.anchor.is_some() || s.drawing.is_some() || s.stroke.is_some() || s.adjust.is_some() || s.hue_drag));
+        let (editing, busy) = with(|s| (s.editing && s.sel.is_some(), s.anchor.is_some() || s.drawing.is_some() || s.stroke.is_some() || s.adjust.is_some() || s.text_grab.is_some() || s.hue_drag));
         if editing {
             if !busy {
                 end_typing(ui);
@@ -2387,6 +2529,17 @@ fn stage_up(ui: &mut Ui, e: &PointerEvent) {
         return;
     }
     let p = e.position;
+    if let Some(g) = with(|s| s.text_grab.take()) {
+        let now = ui.control(g.memo).map(|c| (c.left(), c.top()));
+        if let Some((x, y)) = now.filter(|_| g.moved) {
+            with(|s| s.items.push(Item::Moved { memo: g.memo, dx: x - g.at.0, dy: y - g.at.1 }));
+        }
+        if !g.moved || g.typing {
+            edit_text(ui, g.memo);
+        }
+        refresh_bar(ui);
+        return;
+    }
     if with(|s| s.adjust.take()).is_some() {
         refresh_bar(ui);
         return;
@@ -2554,6 +2707,7 @@ fn key_down(ui: &mut Ui, k: &KeyEvent) {
         // O texto: Ctrl+Shift+C sempre; o Ctrl+C, com texto selecionado (sem, é a imagem).
         Key::Char('c' | 'C') if ctrl && editing && (shift || with(|s| !selected_words(s).is_empty())) => copy_text(ui),
         Key::Char('c') if ctrl && editing => finish(ui, ShotAction::Copy),
+        Key::Char('p') if ctrl && editing => finish(ui, ShotAction::Pin),
         // Com a ferramenta de texto, Ctrl+A seleciona o texto todo da área.
         Key::Char('a') if ctrl && editing && tool == Some(Tool::Ocr) => {
             with(|s| {

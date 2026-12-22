@@ -2010,8 +2010,8 @@ impl<'a> Export<'a> {
                 opts.encoder_name
             );
 
-            // Legenda queimada: só agora se sabe o tamanho de saída. Falhar aqui (GDI
-            // indisponível, algo estranho na fonte) não derruba a exportação: o vídeo sai
+            // Legenda queimada: só agora se sabe o tamanho de saída. Falhar aqui (sem
+            // desenho fora da tela) não derruba a exportação: o vídeo sai
             // sem a legenda e o log diz por quê.
             if !opts.captions.is_empty() {
                 match CaptionBurner::new(out_w, out_h, &opts.captions) {

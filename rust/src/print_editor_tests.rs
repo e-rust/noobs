@@ -509,6 +509,7 @@ fn seletor_de_cores() {
 /// hibernada) depois do print.
 #[test]
 fn o_print_abre_sem_dona() {
+    let _t = crate::testkit::begin();
     take_done();
     with(|s| *s = State::default());
     let mut app = aylis::Application::bundled(crate::PROJECT).unwrap();
@@ -531,6 +532,7 @@ fn o_print_abre_sem_dona() {
 /// para o app de trás. Um Esc que já estava apertado ao abrir só sobe, e não cancela.
 #[test]
 fn esc_cancela_ao_soltar() {
+    let _t = crate::testkit::begin();
     let mut e = Ed::open();
     let root = e.h.ui.root_of(e.form);
     let esc = KeyEvent { key: Key::Escape, ..Default::default() };
@@ -725,6 +727,94 @@ fn texto_no_memo() {
         b > 160 && r < 100 && g < 160
     });
     assert!(blue.count() > 20, "o texto azul na imagem final");
+}
+
+/// Um texto já escrito anda com o arrasto (com qualquer ferramenta) e não sai da área; o clique
+/// nele volta a editar; digitando, a moldura o leva e a digitação continua. O Ctrl+Z traz de
+/// volta antes de tirar o texto.
+#[test]
+fn move_o_texto() {
+    let _t = crate::testkit::begin();
+    let mut e = Ed::open();
+    e.drag((100.0, 100.0), (700.0, 500.0));
+    e.button(ShotButton::Tool(Tool::Text));
+    e.click(200.0, 200.0);
+    e.h.type_text("teste");
+    e.key(Key::Enter);
+    let memo = e.texts()[0].memo;
+    // Arredondado: as contas da camada deixam uma sobra na última casa.
+    let rect = |e: &Ed| {
+        let r = memo_rect(&e.h.ui, memo).unwrap();
+        let cut = |v: f32| (v * 100.0).round() / 100.0;
+        RectF::new(cut(r.x), cut(r.y), cut(r.width), cut(r.height))
+    };
+    let near = |a: (f32, f32), b: (f32, f32)| assert!((a.0 - b.0).abs() < 0.05 && (a.1 - b.1).abs() < 0.05, "{a:?} e {b:?}");
+    let r0 = rect(&e);
+    let c = r0.center();
+
+    // Arrastar com a ferramenta de texto: move, sem criar outro texto nem editar.
+    e.drag((c.x, c.y), (c.x + 120.0, c.y + 80.0));
+    let r1 = rect(&e);
+    near((r1.x - r0.x, r1.y - r0.y), (120.0, 80.0));
+    assert_eq!((e.texts().len(), with(|s| s.typing)), (1, None));
+
+    // Com a seta também: não desenha por cima.
+    e.button(ShotButton::Tool(Tool::Arrow));
+    let c = r1.center();
+    e.drag((c.x, c.y), (c.x - 20.0, c.y));
+    assert!(e.marks().is_empty());
+    near((rect(&e).x, rect(&e).y), (r1.x - 20.0, r1.y));
+
+    // Para fora da área: o ponto pego para na borda.
+    let c = rect(&e).center();
+    e.drag((c.x, c.y), (1100.0, 300.0));
+    assert!((rect(&e).center().x - 700.0).abs() < 1.0);
+
+    // Cada Ctrl+Z desfaz um passo; o texto só sai no último.
+    e.ctrl('z');
+    near((rect(&e).x, rect(&e).y), (r1.x - 20.0, r1.y));
+    e.ctrl('z');
+    e.ctrl('z');
+    near((rect(&e).x, rect(&e).y), (r0.x, r0.y));
+
+    // O clique volta a editar, com o cursor no fim.
+    let c = r0.center();
+    e.click(c.x, c.y);
+    assert_eq!(with(|s| s.typing), Some(memo));
+    e.h.type_text("2");
+    assert_eq!(memo_text(&e.h.ui, memo), "teste2");
+
+    // Digitando, a moldura em volta leva o texto e ele continua em edição.
+    let (r, b) = (rect(&e), with(|s| s.text_box).expect("a moldura"));
+    e.drag((b.x + 2.0, r.center().y), (b.x + 42.0, r.center().y + 30.0));
+    let r2 = rect(&e);
+    near((r2.x - r.x, r2.y - r.y), (40.0, 30.0));
+    assert_eq!((with(|s| s.typing), e.texts().len()), (Some(memo), 1));
+    e.key(Key::Enter);
+    assert_eq!(with(|s| s.text_box), None, "terminado, sem moldura");
+
+    e.ctrl('z');
+    e.ctrl('z');
+    assert!(e.texts().is_empty() && !e.h.ui.contains(memo));
+    e.close();
+    take_done();
+}
+
+/// O alfinete e o Ctrl+P entregam a imagem para fixar na tela.
+#[test]
+fn fixa_o_print() {
+    let _t = crate::testkit::begin();
+    for by_key in [false, true] {
+        let mut e = Ed::open();
+        e.drag((100.0, 100.0), (700.0, 500.0));
+        if by_key {
+            e.ctrl('p');
+        } else {
+            e.button(ShotButton::Pin);
+        }
+        let d = take_done().pop().flatten().expect("fixado");
+        assert_eq!((d.action, d.area), (ShotAction::Pin, AreaRect { x: -1820, y: 100, w: 600, h: 400 }));
+    }
 }
 
 /// A ferramenta, a cor e os tamanhos ficam para o próximo print (e no config); as marcas, não.

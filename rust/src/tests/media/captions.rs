@@ -6,6 +6,10 @@ use crate::export_captions::{CaptionBurner, CaptionTurn};
 use crate::ffi::ffmpeg::*;
 
 fn turn(start: f64, end: f64, text: &str) -> CaptionTurn {
+    // As fontes do app entram antes de qualquer desenho, como ao abrir o NoOBS: registradas por
+    // outro teste entre dois desenhos comparados aqui, a letra saía um pouco diferente.
+    static FONTS: std::sync::Once = std::sync::Once::new();
+    FONTS.call_once(|| drop(aylis::Application::bundled(crate::PROJECT).unwrap()));
     CaptionTurn { start_sec: start, end_sec: end, text: text.into() }
 }
 
@@ -135,7 +139,7 @@ fn turnos_vazios_ou_invertidos_nao_aparecem() {
         let (mut f1, mut f2) = (frame(640, 360), frame(640, 360));
         so_a.blend_at(t, &mut f1);
         com_x.blend_at(t, &mut f2);
-        assert_eq!(planes(&f1), planes(&f2), "t={t}");
+        assert!(planes(&f1) == planes(&f2), "t={t}");
     }
 }
 

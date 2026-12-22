@@ -4,7 +4,8 @@
 //!
 //! * Salvar troca o print: o nome e a data ficam, e o de antes vai para a Lixeira;
 //! * Salvar como cópia grava outro arquivo ao lado;
-//! * Copiar só põe na área de transferência.
+//! * Copiar só põe na área de transferência;
+//! * Fixar mostra o resultado por cima das outras janelas ([`crate::print_pin`]), sem gravar.
 //!
 //! Como no print da tela, salvar também copia.
 
@@ -55,6 +56,7 @@ fn on_done(done: Option<ShotDone>) {
     let shot = Shot { area: AreaRect { x: 0, y: 0, ..done.area }, rgba: done.rgba };
     let copy = match done.action {
         ShotAction::Copy => return screenshot::deliver_copy(shot),
+        ShotAction::Pin => return crate::print_pin::open(shot, false),
         ShotAction::SaveOpen => true,
         ShotAction::Save => false,
     };

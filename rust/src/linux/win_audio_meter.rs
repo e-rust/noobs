@@ -32,6 +32,7 @@ pub struct AudioDeviceInfo {
 #[derive(Debug, Clone, Default)]
 pub struct AudioLevel {
     pub device_id: String,
+    #[allow(dead_code)]
     pub peak: f32,
     pub left: f32,
     pub right: f32,

@@ -217,6 +217,11 @@
       "name": "frmPrint",
       "file": "forms/print.json",
       "auto_create": false
+    },
+    {
+      "name": "frmPin",
+      "file": "forms/pin.json",
+      "auto_create": false
     }
   ],
   "theme": "themes/noobs-dark.json",
@@ -434,6 +439,11 @@
     "linux": {
       "installer": "deb",
       "description": "Gravador de tela com motor de captura próprio",
+      "depends": [
+        "tesseract-ocr",
+        "tesseract-ocr-por",
+        "tesseract-ocr-spa"
+      ],
       "files": [
         "runtime/linux/lib*"
       ],

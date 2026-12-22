@@ -41,6 +41,7 @@ pub fn fullscreen_app_active() -> bool {
     false
 }
 
+#[allow(dead_code)]
 pub fn foreground_desc() -> String {
     String::new()
 }

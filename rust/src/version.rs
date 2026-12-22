@@ -42,6 +42,7 @@ fn is_describe_pair(parts: &[&str], i: usize) -> bool {
 }
 
 /// Sufixo do describe: `-<n>-g<hash>` e/ou `-dirty`.
+#[cfg_attr(not(windows), allow(dead_code))]
 fn has_describe_suffix(s: &str) -> bool {
     if s.ends_with("-dirty") {
         return true;
@@ -84,6 +85,7 @@ fn parse_semver(s: &str) -> Option<SemVer> {
 
 /// O build NÃO está exatamente numa tag limpa (ou não há versão). Só para mostrar: a
 /// checagem de atualização usa o [`has_version`].
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn is_dev_build() -> bool {
     parse_semver(APP_VERSION).is_none() || has_describe_suffix(APP_VERSION)
 }

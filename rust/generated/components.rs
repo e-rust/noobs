@@ -314,12 +314,13 @@ pub enum FormName {
     FraExPartLabel,
     FraConfirm,
     FrmPrint,
+    FrmPin,
 }
 
 impl aylis::prelude::PropEnum for FormName {
-    const NAMES: &'static [&'static str] = &["", "frmMain", "frmSettings", "frmPlayer", "frmViewer", "frmExport", "frmPicker", "fraGeneral", "fraOnRecord", "fraFiles", "fraVideo", "fraAudio", "fraReplay", "fraHotkeys", "fraDevices", "fraTranscribe", "fraUpdates", "fraAbout", "fraWindowCard", "fraAreaButton", "fraSourceRow", "fraLegendRow", "fraLibGroup", "fraRecCard", "fraFolderCard", "fraInfoSection", "fraInfoRow", "fraViewOption", "fraTrackCard", "fraTurn", "fraSpeakerEdit", "fraHiddenFolder", "fraDeviceGroup", "fraDeviceRow", "fraQueueRow", "fraAboutItem", "fraHotkeyCard", "fraVtLevel", "fraSliderTick", "fraExPill", "fraExTick", "fraExPartLabel", "fraConfirm", "frmPrint"];
+    const NAMES: &'static [&'static str] = &["", "frmMain", "frmSettings", "frmPlayer", "frmViewer", "frmExport", "frmPicker", "fraGeneral", "fraOnRecord", "fraFiles", "fraVideo", "fraAudio", "fraReplay", "fraHotkeys", "fraDevices", "fraTranscribe", "fraUpdates", "fraAbout", "fraWindowCard", "fraAreaButton", "fraSourceRow", "fraLegendRow", "fraLibGroup", "fraRecCard", "fraFolderCard", "fraInfoSection", "fraInfoRow", "fraViewOption", "fraTrackCard", "fraTurn", "fraSpeakerEdit", "fraHiddenFolder", "fraDeviceGroup", "fraDeviceRow", "fraQueueRow", "fraAboutItem", "fraHotkeyCard", "fraVtLevel", "fraSliderTick", "fraExPill", "fraExTick", "fraExPartLabel", "fraConfirm", "frmPrint", "frmPin"];
     fn from_index(index: usize) -> Option<Self> {
-        [Self::Default, Self::FrmMain, Self::FrmSettings, Self::FrmPlayer, Self::FrmViewer, Self::FrmExport, Self::FrmPicker, Self::FraGeneral, Self::FraOnRecord, Self::FraFiles, Self::FraVideo, Self::FraAudio, Self::FraReplay, Self::FraHotkeys, Self::FraDevices, Self::FraTranscribe, Self::FraUpdates, Self::FraAbout, Self::FraWindowCard, Self::FraAreaButton, Self::FraSourceRow, Self::FraLegendRow, Self::FraLibGroup, Self::FraRecCard, Self::FraFolderCard, Self::FraInfoSection, Self::FraInfoRow, Self::FraViewOption, Self::FraTrackCard, Self::FraTurn, Self::FraSpeakerEdit, Self::FraHiddenFolder, Self::FraDeviceGroup, Self::FraDeviceRow, Self::FraQueueRow, Self::FraAboutItem, Self::FraHotkeyCard, Self::FraVtLevel, Self::FraSliderTick, Self::FraExPill, Self::FraExTick, Self::FraExPartLabel, Self::FraConfirm, Self::FrmPrint].get(index).copied()
+        [Self::Default, Self::FrmMain, Self::FrmSettings, Self::FrmPlayer, Self::FrmViewer, Self::FrmExport, Self::FrmPicker, Self::FraGeneral, Self::FraOnRecord, Self::FraFiles, Self::FraVideo, Self::FraAudio, Self::FraReplay, Self::FraHotkeys, Self::FraDevices, Self::FraTranscribe, Self::FraUpdates, Self::FraAbout, Self::FraWindowCard, Self::FraAreaButton, Self::FraSourceRow, Self::FraLegendRow, Self::FraLibGroup, Self::FraRecCard, Self::FraFolderCard, Self::FraInfoSection, Self::FraInfoRow, Self::FraViewOption, Self::FraTrackCard, Self::FraTurn, Self::FraSpeakerEdit, Self::FraHiddenFolder, Self::FraDeviceGroup, Self::FraDeviceRow, Self::FraQueueRow, Self::FraAboutItem, Self::FraHotkeyCard, Self::FraVtLevel, Self::FraSliderTick, Self::FraExPill, Self::FraExTick, Self::FraExPartLabel, Self::FraConfirm, Self::FrmPrint, Self::FrmPin].get(index).copied()
     }
     fn index(self) -> usize {
         self as usize
@@ -2107,3 +2108,4 @@ include!("components/forms/export_tick.rs");
 include!("components/forms/export_part_label.rs");
 include!("components/forms/view_confirm.rs");
 include!("components/forms/print.rs");
+include!("components/forms/pin.rs");

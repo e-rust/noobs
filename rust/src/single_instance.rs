@@ -5,4 +5,5 @@
 pub const LOCK_NAME: &str = "NoOBS.SingleInstance.TNoOBS";
 
 /// Classe da janela principal (`OBSUI.CLASS_NAME`); o instalador a procura.
+#[cfg(windows)]
 pub const CLASS_NAME: &str = "TNoOBS";

@@ -545,9 +545,9 @@ pub fn sync_pause(capturing: bool) {
 /// Transcrição automática ao fim de uma gravação (`transcribeOnStop`, padrão ligado). Sem o
 /// motor instalado o item espera na fila persistida.
 pub fn enqueue_after_capture(path: &str) {
-    // Fora do Windows o motor local ainda não existe: a gravação ficaria na fila esperando a
-    // instalação para sempre (e tentando de novo a cada 10 s).
-    if cfg!(windows) && config::get_config_bool("transcribeOnStop", true) {
+    // Fora do Windows, só com o motor local instalado: sem ele, a gravação ficaria na fila
+    // esperando a instalação (e tentando de novo a cada 10 s).
+    if (cfg!(windows) || crate::local_asr::is_installed()) && config::get_config_bool("transcribeOnStop", true) {
         transcribe::enqueue(path, false);
     }
 }

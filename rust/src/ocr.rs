@@ -43,7 +43,12 @@ pub fn recognize(rgba: &[u8], w: u32, h: u32) -> Result<(Vec<Word>, String), Str
     if w == 0 || h == 0 || rgba.len() < w as usize * h as usize * 4 {
         return Err("imagem vazia".into());
     }
+    // No Windows, o OCR do sistema; no Linux, o Tesseract (o pacote `tesseract-ocr` e as
+    // línguas, `tesseract-ocr-por`...), carregado na hora: sem ele, o motivo volta no `Err`.
+    #[cfg(windows)]
     let provider = aylis::providers::WindowsOcr;
+    #[cfg(not(windows))]
+    let provider = aylis::providers::TesseractOcr;
     // Para o log: as línguas que o sistema reconhece (o Aylis escolhe a do usuário entre elas).
     let lang = provider.languages().join(", ");
     let image = aylis::core::Image::rgba(w, h, rgba[..w as usize * h as usize * 4].to_vec());

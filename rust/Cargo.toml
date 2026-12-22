@@ -9,7 +9,7 @@ description = "NoOBS: gravador de tela com motor de captura próprio e UI nativa
 # UI nativa: o projeto aylis fica na pasta de cima (`NoOBS.aylisproj`,
 # `forms/`, `themes/`). As features são as que os forms usam; a IDE atualiza a lista a
 # cada "Gerar código".
-aylis = { path = "../.aylis/sdk/crates/aylis", default-features = false, features = ["ocr", "trash", "tray", "ui"] }
+aylis = { path = "../.aylis/sdk/crates/aylis", default-features = false, features = ["folder-watcher", "ocr", "trash", "tray", "ui"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 libloading = "0.8"
@@ -98,7 +98,13 @@ windows = { version = "0.61", features = [
 # Só no Linux: o áudio, as câmeras e a captura da tela pelo Aylis (o aylis-media: o PulseAudio
 # em Rust, o GStreamer carregado na hora). O `not(android)` para não repetir a tabela da IDE.
 [target.'cfg(all(target_os = "linux", not(target_os = "android")))'.dependencies]
-aylis = { path = "../.aylis/sdk/crates/aylis", default-features = false, features = ["media"] }
+aylis = { path = "../.aylis/sdk/crates/aylis", default-features = false, features = ["media", "http", "folder-watcher"] }
+# O aviso de aparelho de áudio ligado ou trocado (o Aylis já a usa, mas não dá esse aviso).
+pulseaudio = "0.3"
+# O motor local de transcrição: o pacote `.tar.gz` do audio.cpp e o `prctl` que derruba o
+# servidor junto com o NoOBS.
+tar = { version = "0.4", default-features = false }
+libc = "0.2"
 
 [features]
 # Torna os módulos públicos pros executáveis de teste de `tests/` (rodam FORA
