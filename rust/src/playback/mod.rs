@@ -14,6 +14,11 @@
 //! aproximar continua nítido.
 
 mod audio;
+// A conversão na placa é D3D11: fora do Windows, sempre a do processador.
+#[cfg(windows)]
+mod gpu;
+#[cfg(not(windows))]
+#[path = "../linux/playback_gpu.rs"]
 mod gpu;
 mod video;
 

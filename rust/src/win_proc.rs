@@ -3,11 +3,30 @@
 //! mídia continua in-process.
 
 use std::io::Read;
+#[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+#[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// O programa com a linha de argumentos montada à mão. No Windows, o `raw_arg` (sem o
+/// escape que `arg` faria nas aspas) e sem janela de console; fora dele, o `sh -c` lê as
+/// aspas do mesmo jeito.
+#[cfg(windows)]
+fn command(exe: &str, args: &str) -> Command {
+    let mut c = Command::new(exe);
+    c.raw_arg(args).creation_flags(CREATE_NO_WINDOW);
+    c
+}
+
+#[cfg(not(windows))]
+fn command(exe: &str, args: &str) -> Command {
+    let mut c = Command::new("sh");
+    c.arg("-c").arg(format!("exec '{}' {args}", exe.replace('\'', "'\\''")));
+    c
+}
 
 /// Código de saída (`-1` = não rodou ou estourou o tempo) e stdout+stderr.
 ///
@@ -15,11 +34,8 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// pipe (4 KB) o filho trava escrevendo, e a espera acabaria em timeout com o
 /// processo vivo.
 pub fn run_hidden(exe: &str, args: &str, timeout_ms: u64) -> (i32, String) {
-    // `raw_arg`: a linha de comando é montada à mão (`--status`, `info --format "{{...}}"`),
-    // sem o escape que `arg` faria nas aspas.
-    let child = Command::new(exe)
-        .raw_arg(args)
-        .creation_flags(CREATE_NO_WINDOW)
+    // A linha de comando é montada à mão (`--status`, `info --format "{{...}}"`).
+    let child = command(exe, args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -67,6 +83,8 @@ mod tests {
 
     #[test]
     fn programa_inexistente_devolve_menos_um() {
-        assert_eq!(run_hidden("C:\\nao\\existe.exe", "", 1000).0, -1);
+        // Fora do Windows quem não acha o programa é o `sh`, que sai com 127.
+        let expected = if cfg!(windows) { -1 } else { 127 };
+        assert_eq!(run_hidden("C:\\nao\\existe.exe", "", 1000).0, expected);
     }
 }

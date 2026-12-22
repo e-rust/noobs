@@ -10,15 +10,20 @@
 //! * [`deliver`]: grava o PNG na pasta de gravações e copia a imagem para a área de
 //!   transferência, numa thread (codificar um 4K leva centenas de ms), e avisa no fim.
 
+#[cfg(windows)]
 use std::ffi::c_void;
+#[cfg(windows)]
 use std::mem::size_of;
 use std::path::{Path, PathBuf};
 
+#[cfg(windows)]
 use windows::Win32::Foundation::POINT;
+#[cfg(windows)]
 use windows::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, GetMonitorInfoW, MonitorFromPoint, ReleaseDC, SelectObject, BITMAPINFO,
     BITMAPINFOHEADER, BI_RGB, CAPTUREBLT, DIB_RGB_COLORS, HDC, HGDIOBJ, MONITORINFO, MONITOR_DEFAULTTONEAREST, SRCCOPY,
 };
+#[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN};
 
 use crate::engine::AreaRect;
@@ -71,7 +76,139 @@ impl Shot {
     }
 }
 
+// Fora do Windows a área de trabalho é a soma dos monitores do Aylis, e a captura é a dele
+// (`capture_async`).
+/// A área de todos os monitores juntos, pela lista do Aylis (`win_preview`).
+#[cfg(not(windows))]
+pub fn virtual_screen() -> AreaRect {
+    let mons = crate::win_preview::enumerate_monitors();
+    let Some(first) = mons.first() else { return AreaRect::default() };
+    let (mut l, mut t, mut r, mut b) = (first.x, first.y, first.x + first.width, first.y + first.height);
+    for m in &mons[1..] {
+        l = l.min(m.x);
+        t = t.min(m.y);
+        r = r.max(m.x + m.width);
+        b = b.max(m.y + m.height);
+    }
+    AreaRect { x: l, y: t, w: r - l, h: b - t }
+}
+
+/// Fora do Windows não há a posição do mouse fora da janela (o Wayland não diz): o primeiro
+/// monitor.
+#[cfg(not(windows))]
+pub fn cursor_monitor() -> Option<AreaRect> {
+    crate::win_preview::enumerate_monitors().first().map(|m| AreaRect { x: m.x, y: m.y, w: m.width, h: m.height })
+}
+
+/// O print de `r` (coordenadas de tela), entregue a `done` na thread da tela. No Windows sai
+/// na hora (o `BitBlt`); fora dele, pelo [`capture_monitors`].
+#[cfg(windows)]
+pub fn capture_async(r: AreaRect, done: impl FnOnce(Option<Shot>) + 'static) {
+    done(capture(r));
+}
+
+#[cfg(not(windows))]
+pub fn capture_async(r: AreaRect, done: impl FnOnce(Option<Shot>) + 'static) {
+    capture_monitors(r, Box::new(done));
+}
+
+/// Fora do Windows: um quadro de cada monitor que toca `r`, pelo `capture_monitor` do Aylis
+/// (no X11 a janela raiz; no Wayland o portal Screenshot, que pergunta na primeira vez),
+/// montados na área e recortados nela. A resposta vem quando o último monitor chega.
+#[cfg(not(windows))]
+fn capture_monitors(r: AreaRect, done: Box<dyn FnOnce(Option<Shot>)>) {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    struct Pending {
+        shot: Shot,
+        left: usize,
+        failed: bool,
+        done: Option<Box<dyn FnOnce(Option<Shot>)>>,
+    }
+    crate::app_view::with_ui(move |ui| {
+        let mons: Vec<(usize, AreaRect)> = ui
+            .monitors()
+            .iter()
+            .enumerate()
+            .map(|(i, m)| (i, AreaRect { x: m.x, y: m.y, w: m.width as i32, h: m.height as i32 }))
+            .filter(|(_, a)| a.x < r.x + r.w && r.x < a.x + a.w && a.y < r.y + r.h && r.y < a.y + a.h)
+            .collect();
+        if r.w <= 0 || r.h <= 0 || mons.is_empty() {
+            log::log("Print: nenhum monitor na area pedida.");
+            done(None);
+            return;
+        }
+        let rgba = vec![0u8; r.w as usize * r.h as usize * 4];
+        let pending = Rc::new(RefCell::new(Pending { shot: Shot { area: r, rgba }, left: mons.len(), failed: false, done: Some(done) }));
+        for (index, mon) in mons {
+            let pending = pending.clone();
+            ui.capture_monitor(index, 0, move |_ui, result| {
+                let mut p = pending.borrow_mut();
+                match result {
+                    Ok(image) => {
+                        if !blit_monitor(&mut p.shot, mon, &image) {
+                            log::log(&format!("Print: o monitor {index} veio num formato que o NoOBS nao le."));
+                            p.failed = true;
+                        }
+                    }
+                    Err(e) => {
+                        log::log(&format!("Print: a captura do monitor {index} falhou ({e})."));
+                        p.failed = true;
+                    }
+                }
+                p.left -= 1;
+                if p.left > 0 {
+                    return;
+                }
+                let failed = p.failed;
+                let done = p.done.take();
+                let shot = std::mem::replace(&mut p.shot, Shot { area: r, rgba: Vec::new() });
+                drop(p);
+                if let Some(done) = done {
+                    done(if failed { None } else { Some(shot) });
+                }
+            });
+        }
+    });
+}
+
+/// Copia a imagem do monitor `mon` para o seu lugar em `shot` (a parte que cai dentro). Se a
+/// imagem não tem o tamanho do monitor (escala), o ponto mais perto.
+#[cfg(not(windows))]
+fn blit_monitor(shot: &mut Shot, mon: AreaRect, image: &aylis::core::Image) -> bool {
+    use aylis::core::ImageSource;
+    let (iw, ih, pixels, bgra) = match image.source() {
+        ImageSource::Rgba { width, height, pixels } => (*width as usize, *height as usize, pixels, false),
+        ImageSource::Bgra { width, height, pixels } => (*width as usize, *height as usize, pixels, true),
+        _ => return false,
+    };
+    if iw == 0 || ih == 0 || mon.w <= 0 || mon.h <= 0 {
+        return false;
+    }
+    let a = shot.area;
+    let (l, t) = (mon.x.max(a.x), mon.y.max(a.y));
+    let (rt, b) = ((mon.x + mon.w).min(a.x + a.w), (mon.y + mon.h).min(a.y + a.h));
+    for y in t..b {
+        let sy = ((y - mon.y) as usize * ih / mon.h as usize).min(ih - 1);
+        let row = ((y - a.y) as usize * a.w as usize) * 4;
+        for x in l..rt {
+            let sx = ((x - mon.x) as usize * iw / mon.w as usize).min(iw - 1);
+            let s = (sy * iw + sx) * 4;
+            let d = row + (x - a.x) as usize * 4;
+            let px = &pixels[s..s + 4];
+            let out = &mut shot.rgba[d..d + 4];
+            if bgra {
+                out.copy_from_slice(&[px[2], px[1], px[0], 255]);
+            } else {
+                out.copy_from_slice(&[px[0], px[1], px[2], 255]);
+            }
+        }
+    }
+    true
+}
+
 /// A área de trabalho virtual (todos os monitores), em pixels físicos.
+#[cfg(windows)]
 pub fn virtual_screen() -> AreaRect {
     unsafe {
         AreaRect {
@@ -84,6 +221,7 @@ pub fn virtual_screen() -> AreaRect {
 }
 
 /// O monitor onde está o mouse (o mais perto, se ele estiver entre dois).
+#[cfg(windows)]
 pub fn cursor_monitor() -> Option<AreaRect> {
     unsafe {
         let mut p = POINT::default();
@@ -99,13 +237,17 @@ pub fn cursor_monitor() -> Option<AreaRect> {
 }
 
 /// Objetos GDI com liberação garantida (cada handle tem um dono).
+#[cfg(windows)]
 struct ScreenDc(HDC);
+#[cfg(windows)]
 impl Drop for ScreenDc {
     fn drop(&mut self) {
         unsafe { ReleaseDC(None, self.0) };
     }
 }
+#[cfg(windows)]
 struct MemDc(HDC);
+#[cfg(windows)]
 impl Drop for MemDc {
     fn drop(&mut self) {
         unsafe {
@@ -113,7 +255,9 @@ impl Drop for MemDc {
         }
     }
 }
+#[cfg(windows)]
 struct Gdi(HGDIOBJ);
+#[cfg(windows)]
 impl Drop for Gdi {
     fn drop(&mut self) {
         unsafe {
@@ -123,6 +267,7 @@ impl Drop for Gdi {
 }
 
 /// O que está na tela em `r` agora. `None` se o GDI falhar ou a área for vazia.
+#[cfg(windows)]
 pub fn capture(r: AreaRect) -> Option<Shot> {
     if r.w <= 0 || r.h <= 0 {
         return None;

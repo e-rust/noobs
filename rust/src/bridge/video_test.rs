@@ -52,8 +52,7 @@ fn canceled() -> bool {
 }
 
 fn test_dir() -> PathBuf {
-    let base = std::env::var("LOCALAPPDATA").or_else(|_| std::env::var("APPDATA")).unwrap_or_default();
-    let d = Path::new(&base).join("NoOBS").join("videotest");
+    let d = crate::config::config_dir().join("videotest");
     let _ = std::fs::create_dir_all(&d);
     d
 }

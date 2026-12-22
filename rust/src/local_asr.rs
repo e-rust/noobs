@@ -36,7 +36,9 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant};
+#[cfg(windows)]
+use std::time::Duration;
+use std::time::Instant;
 
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
@@ -249,8 +251,7 @@ fn touch() {
 // ---------------------------------------------------------------------------
 
 fn root_dir() -> PathBuf {
-    let base = std::env::var_os("LOCALAPPDATA").or_else(|| std::env::var_os("APPDATA")).map(PathBuf::from).unwrap_or_default();
-    base.join("NoOBS").join("asr")
+    crate::config::config_dir().join("asr")
 }
 
 fn engine_dir() -> PathBuf {
@@ -679,6 +680,26 @@ static SERVER: Mutex<Server> = Mutex::new(Server { proc: 0, port: 0 });
 /// sobraria um processo segurando 4 GB de VRAM.
 static JOB: Mutex<usize> = Mutex::new(0);
 
+// Fora do Windows o servidor local ainda não sobe (o binário publicado é do Windows): a
+// transcrição local volta com o erro de início do servidor.
+#[cfg(not(windows))]
+fn process_alive(_s: &Server) -> bool {
+    false
+}
+
+#[cfg(not(windows))]
+fn stop_server_locked(s: &mut Server) {
+    s.proc = 0;
+    s.port = 0;
+}
+
+#[cfg(not(windows))]
+fn ensure_server(_cancel: Option<&dyn Fn() -> bool>) -> Res {
+    log::log("LocalAsr: o servidor local ainda nao existe nesta plataforma.");
+    Err(server_start_err())
+}
+
+#[cfg(windows)]
 mod sys {
     pub use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT};
     pub use windows::Win32::Security::SECURITY_ATTRIBUTES;
@@ -694,6 +715,7 @@ mod sys {
     pub use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 }
 
+#[cfg(windows)]
 fn handle(h: usize) -> sys::HANDLE {
     sys::HANDLE(h as *mut std::ffi::c_void)
 }
@@ -714,11 +736,13 @@ fn health_ok(port: u16) -> bool {
     matches!(win_http::request(&Request::new("GET", &url).timeouts(t).no_proxy()), Ok(r) if r.status == 200)
 }
 
+#[cfg(windows)]
 fn process_alive(s: &Server) -> bool {
     s.proc != 0 && unsafe { sys::WaitForSingleObject(handle(s.proc), 0) } == sys::WAIT_TIMEOUT
 }
 
 /// Caller segura o lock do servidor.
+#[cfg(windows)]
 fn stop_server_locked(s: &mut Server) {
     if s.proc != 0 {
         unsafe {
@@ -734,6 +758,7 @@ fn stop_server_locked(s: &mut Server) {
     s.port = 0;
 }
 
+#[cfg(windows)]
 fn ensure_job() -> usize {
     let mut j = JOB.lock().unwrap();
     if *j != 0 {
@@ -785,6 +810,7 @@ fn server_start_err() -> Fail {
 
 /// Sobe o servidor se ele não está de pé. A espera checa o cancelamento e o fechamento a
 /// cada 250 ms, então o `shutdown` nunca fica preso aqui.
+#[cfg(windows)]
 fn ensure_server(cancel: Option<&dyn Fn() -> bool>) -> Res {
     let mut s = SERVER.lock().unwrap();
     if process_alive(&s) && health_ok(s.port) {
@@ -938,6 +964,7 @@ pub fn shutdown() {
     stop_server_locked(&mut SERVER.lock().unwrap());
     let mut j = JOB.lock().unwrap();
     if *j != 0 {
+        #[cfg(windows)]
         unsafe {
             let _ = sys::CloseHandle(handle(*j));
         }

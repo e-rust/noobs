@@ -14,14 +14,19 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+#[cfg(windows)]
 use windows::Win32::Foundation::{HWND, POINT};
+#[cfg(windows)]
 use windows::Win32::Graphics::Gdi::{MonitorFromPoint, MONITOR_DEFAULTTONEAREST};
+#[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
 
 use crate::audio_tracks::{build_track_names, compute_audio_track_assignments};
 use crate::capture::audio::AudioDevice;
 use crate::capture::encode::VideoEncoderConfig;
-use crate::capture::gpu::{Device, Rect};
+#[cfg(windows)]
+use crate::capture::gpu::Device;
+use crate::capture::gpu::Rect;
 use crate::capture::layout::{area_layout, DesktopRect};
 use crate::capture::pipeline::{AudioConfig, AudioInputSpec, MotionConfig, Session, SessionConfig, SourceSpec, VideoTarget};
 use crate::engine::{AreaRect, CaptureEngine, CaptureInputs, Event, RecordRequest, StartJob, VideoStats};
@@ -78,9 +83,16 @@ fn wake_main() {
     });
 }
 
-fn hmonitor_of(m: &CaptureMonitor) -> isize {
+/// A fonte de um monitor: no Windows pelo `HMONITOR` (o WGC), fora dele pelo retângulo.
+#[cfg(windows)]
+fn monitor_target(m: &CaptureMonitor) -> VideoTarget {
     let p = POINT { x: m.position_x + m.width / 2, y: m.position_y + m.height / 2 };
-    unsafe { MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST) }.0 as isize
+    VideoTarget::Monitor(unsafe { MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST) }.0 as isize)
+}
+
+#[cfg(not(windows))]
+fn monitor_target(m: &CaptureMonitor) -> VideoTarget {
+    VideoTarget::Desktop { x: m.position_x, y: m.position_y, w: m.width.max(1) as u32, h: m.height.max(1) as u32 }
 }
 
 fn same_text(a: &str, b: &str) -> bool {
@@ -113,13 +125,17 @@ impl NativeEngine {
     fn caps(&mut self) -> EncoderCaps {
         if self.caps.is_none() {
             // Detectar é também AQUECER: o AMF só se inicializa no 1º quadro (#fase 5).
-            self.caps = Some(match Device::create() {
+            #[cfg(windows)]
+            let caps = match Device::create() {
                 Ok(d) => crate::capture::caps::detect(&d),
                 Err(e) => {
                     log!("Motor proprio: sem D3D11 pra detectar encoders: {e}");
                     EncoderCaps { h264_sw: true, ..Default::default() }
                 }
-            });
+            };
+            #[cfg(not(windows))]
+            let caps = crate::capture::caps::detect();
+            self.caps = Some(caps);
         }
         self.caps.unwrap_or_default()
     }
@@ -198,7 +214,7 @@ impl NativeEngine {
                     Some((c, d)) => (Some(c), Some(d)),
                     None => (None, Some(Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 })),
                 };
-                sources.push(SourceSpec { name: format!("{PREFIX}Area Monitor {}", m.index), target: VideoTarget::Monitor(hmonitor_of(m)), crop, dest });
+                sources.push(SourceSpec { name: format!("{PREFIX}Area Monitor {}", m.index), target: monitor_target(m), crop, dest });
             }
             regions.push(RecordingRegion { name: format!("{}x{}", a.w, a.h), kind: "area".into(), x: 0, y: 0, w: cw as i32, h: ch as i32 });
             self.area = Some(AreaState { canvas: (cw, ch), monitors: desk });
@@ -208,7 +224,7 @@ impl NativeEngine {
         } else {
             for m in &monitors {
                 let (dw, dh) = (m.width as f32 * scale, m.height as f32 * scale);
-                sources.push(SourceSpec { name: format!("{PREFIX}Monitor {}", m.index), target: VideoTarget::Monitor(hmonitor_of(m)), crop: None, dest: Some(Rect { x, y: 0.0, w: dw, h: dh }) });
+                sources.push(SourceSpec { name: format!("{PREFIX}Monitor {}", m.index), target: monitor_target(m), crop: None, dest: Some(Rect { x, y: 0.0, w: dw, h: dh }) });
                 let name = if m.name.is_empty() { format!("Monitor {}", m.index) } else { m.name.clone() };
                 regions.push(RecordingRegion { name, kind: "monitor".into(), x: x.round() as i32, y: 0, w: dw.round() as i32, h: dh.round() as i32 });
                 x += dw;
@@ -273,7 +289,8 @@ impl NativeEngine {
         // Timelapse (só gravação de área): corta o que ficou parado. O corte é
         // por GOP, então keyframe a cada 1 s, como o buffer.
         // O atalho de área traz o dele; o Capturar... usa a opção da tela.
-        let timelapse = req.timelapse.unwrap_or_else(|| config::get_config_bool("areaTimelapse", false));
+        // Fora do Windows ainda não há o detector de mudança (ele é da GPU): grava tudo.
+        let timelapse = cfg!(windows) && req.timelapse.unwrap_or_else(|| config::get_config_bool("areaTimelapse", false));
         let motion = area.filter(|_| replay.is_none() && timelapse).map(|a| MotionConfig {
             area: (a.x, a.y, a.w, a.h),
             count_cursor: config::get_config_bool("areaTimelapseCursor", false),
@@ -357,11 +374,18 @@ fn window_hwnd(spec: &str) -> isize {
     crate::win_windows::enumerate_capture_windows().into_iter().find(|w| w.spec == spec).map(|w| w.handle).unwrap_or(0)
 }
 
+#[cfg(windows)]
 fn window_pid(spec: &str) -> u32 {
     let h = window_hwnd(spec);
     let mut pid = 0u32;
     unsafe { GetWindowThreadProcessId(HWND(h as *mut _), Some(&mut pid)) };
     pid
+}
+
+/// Fora do Windows o som do app não é oferecido (`app_audio_available`): não há o PID.
+#[cfg(not(windows))]
+fn window_pid(_spec: &str) -> u32 {
+    0
 }
 
 impl CaptureEngine for NativeEngine {
@@ -418,7 +442,7 @@ impl CaptureEngine for NativeEngine {
         &self.encoder_id
     }
     fn app_audio_available(&self) -> bool {
-        crate::win::windows_build() >= 19041
+        cfg!(windows) && crate::win::windows_build() >= 19041
     }
     fn video_stats(&self) -> Option<VideoStats> {
         let s = self.session.as_ref()?;

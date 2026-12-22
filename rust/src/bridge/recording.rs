@@ -6,7 +6,6 @@
 //! thread (motor e UI só nela).
 
 use std::cell::RefCell;
-use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -154,11 +153,15 @@ pub fn set_recording_window(w: Option<WindowCapture>) {
     with_state(|s| s.window = w);
 }
 
-/// `RecordDir`: pasta de gravação (fallback `%USERPROFILE%\Videos`).
+/// `RecordDir`: pasta de gravação (fallback: a pasta Vídeos do usuário, pelo Aylis: a do
+/// Windows, ou a do `user-dirs.dirs` do XDG no Linux, como `~/Vídeos`).
 pub fn record_dir() -> PathBuf {
     let dir = config::get_config_str("recordDir", "");
     if !dir.trim().is_empty() {
         return PathBuf::from(dir);
+    }
+    if let Some(dir) = aylis::platform::known_folder(aylis::core::KnownFolder::Videos) {
+        return dir;
     }
     let profile = std::env::var("USERPROFILE").unwrap_or_default();
     Path::new(&profile).join("Videos")
@@ -210,7 +213,7 @@ pub fn get_growing_file_size(path: &str) -> i64 {
         return 0;
     }
     // FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE
-    if let Ok(f) = std::fs::OpenOptions::new().read(true).share_mode(7).open(path) {
+    if let Ok(f) = crate::win::share_mode(std::fs::OpenOptions::new().read(true), 7).open(path) {
         if let Ok(m) = f.metadata() {
             return m.len() as i64;
         }

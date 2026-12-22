@@ -4,14 +4,37 @@
 //! do encoder reusa a da exportação (`ffmpeg_export::resolve_export_encoder`:
 //! mesma ordem do "auto" da gravação, e AV1 por software nunca no automático).
 
+#[cfg(windows)]
 use windows::core::Interface;
+#[cfg(windows)]
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 
 use super::encode::{AvVideoEncoder, VideoEncoder, VideoEncoderConfig};
+#[cfg(windows)]
 use super::gpu::Device;
-use crate::types::{EncoderCaps, GpuVendor};
+use crate::types::EncoderCaps;
+#[cfg(windows)]
+use crate::types::GpuVendor;
+
+/// Fora do Windows: só os encoders de software, testados com um quadro preto de verdade.
+#[cfg(not(windows))]
+pub fn detect() -> EncoderCaps {
+    let opens = |codec: &str| {
+        let (w, h) = (320, 240);
+        let cfg = VideoEncoderConfig { codec: codec.into(), width: w, height: h, fps: 30, crf: 23, keyframe_sec: 2 };
+        let Ok(mut enc) = AvVideoEncoder::open(&cfg) else { return false };
+        let mut out = Vec::new();
+        let ok = enc.encode(&super::gpu::Canvas::new(w, h), 0, false, &mut out).is_ok();
+        enc.flush(&mut out);
+        ok
+    };
+    let caps = EncoderCaps { h264_sw: opens("libx264"), av1_sw: opens("libsvtav1"), ..Default::default() };
+    crate::log!("Captura: encoders desta maquina: {caps:?}");
+    caps
+}
 
 /// Fabricante pelo `VendorId` do adaptador do dispositivo.
+#[cfg(windows)]
 pub fn vendor_of(dev: &Device) -> GpuVendor {
     let id = (|| -> Option<u32> {
         let dxgi: IDXGIDevice = dev.device.cast().ok()?;
@@ -31,6 +54,7 @@ pub fn vendor_of(dev: &Device) -> GpuVendor {
 /// também não — o AMF só se inicializa de fato no 1º quadro, e isso custava
 /// ~500 ms de quadros atrasados no começo da 1ª gravação do processo. Rodando
 /// aqui (no arranque do app), a detecção é também o AQUECIMENTO.
+#[cfg(windows)]
 fn opens(dev: &Device, codec: &str) -> bool {
     if codec.is_empty() {
         return false;
@@ -55,6 +79,7 @@ fn opens(dev: &Device, codec: &str) -> bool {
     ok
 }
 
+#[cfg(windows)]
 pub fn detect(dev: &Device) -> EncoderCaps {
     let vendor = vendor_of(dev);
     let hw = |family: &str| opens(dev, &crate::ffmpeg_export::hw_encoder_name(family, vendor));

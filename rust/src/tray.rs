@@ -22,6 +22,8 @@ pub const ID_TRAY_SHOW: i32 = 9001;
 pub const ID_TRAY_AUTOSTART: i32 = 9002;
 pub const ID_TRAY_QUIT: i32 = 9003;
 pub const ID_TRAY_TOGGLE_RECORD: i32 = 9004;
+/// "Tirar print" (só no Linux: o atalho global pode não registrar no Wayland).
+pub const ID_TRAY_PRINT: i32 = 9005;
 
 /// Callbacks que o `ui` (Abrir/Fechar) e o bridge (item de gravação) ligam.
 #[derive(Clone, Copy, Default)]
@@ -86,6 +88,10 @@ pub fn install(tooltip: &str) -> bool {
         t.set_hint(ui, tooltip);
         t.set_badge(ui, if recording { "•" } else { "" });
         t.set_visible(ui, true);
+        // No Linux o painel (a extensão de AppIndicator do Ubuntu) abre o menu já publicado
+        // no clique simples e só ativa no duplo: montado só no `on_context`, ele ia vazio.
+        #[cfg(not(windows))]
+        on_context(ui, t);
     });
     if first {
         log::log("Tray: icone na bandeja.");
@@ -125,7 +131,12 @@ pub fn set_recording(on: bool) {
     if with(|s| std::mem::replace(&mut s.recording_now, on) == on) {
         return;
     }
-    tray_do(move |ui, t| t.set_badge(ui, if on { "•" } else { "" }));
+    tray_do(move |ui, t| {
+        t.set_badge(ui, if on { "•" } else { "" });
+        // Linux: o menu publicado troca Iniciar/Parar gravação (veja o `install`).
+        #[cfg(not(windows))]
+        on_context(ui, t);
+    });
     log!("Tray: selo de gravando {}.", if on { "ligado" } else { "desligado" });
 }
 
@@ -142,6 +153,8 @@ pub fn on_context(ui: &mut Ui, t: crate::generated::TrayIcon) {
     // Item de gravação só com os callbacks do bridge ligados.
     if cb.on_toggle_record.is_some() && cb.on_is_recording.is_some() {
         menu.push((ID_TRAY_TOGGLE_RECORD, false));
+        #[cfg(not(windows))]
+        menu.push((ID_TRAY_PRINT, false));
         menu.push((0, false));
     }
     menu.push((ID_TRAY_SHOW, false));
@@ -177,7 +190,14 @@ fn key_of(id: i32) -> &'static str {
             }
         }
         ID_TRAY_SHOW => "Abrir",
-        ID_TRAY_AUTOSTART => "Iniciar com o Windows",
+        ID_TRAY_PRINT => "Tirar print",
+        ID_TRAY_AUTOSTART => {
+            if cfg!(windows) {
+                "Iniciar com o Windows"
+            } else {
+                "Iniciar com o sistema"
+            }
+        }
         ID_TRAY_QUIT => "Fechar",
         _ => "",
     }
@@ -199,11 +219,25 @@ fn handle_command(id: i32) {
         // Sem dar, o motivo aparece na interface.
         ID_TRAY_AUTOSTART => {
             crate::bridge::shell::handle_set_autostart(!autostart::is_autostart_enabled());
+            // Linux: a marca do item no menu publicado (veja o `install`).
+            #[cfg(not(windows))]
+            tray_do(on_context);
         }
         ID_TRAY_TOGGLE_RECORD => {
             if let Some(f) = cb.on_toggle_record {
                 f();
             }
+        }
+        ID_TRAY_PRINT => {
+            // O menu do painel ainda está na tela quando o item chega: o print espera ele
+            // fechar, senão sai congelado na imagem.
+            with_ui(|ui| {
+                ui.set_timeout(300, |_| {
+                    if !crate::bridge::trigger_screenshot() {
+                        log!("Tray: nenhum atalho de print configurado.");
+                    }
+                });
+            });
         }
         _ => {}
     }

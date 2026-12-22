@@ -33,12 +33,9 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 /// `%LOCALAPPDATA%\NoOBS\cache\`.
 pub fn cache_root_dir() -> PathBuf {
-    let base = std::env::var_os("LOCALAPPDATA")
-        .or_else(|| std::env::var_os("APPDATA"))
-        .map(PathBuf::from)
-        .or_else(|| std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)))
-        .unwrap_or_default();
-    base.join("NoOBS").join("cache")
+    // A pasta de dados do NoOBS (no Linux, `~/.local/share/NoOBS`): a do executável não serve,
+    // instalado em `/opt` ele nem é gravável.
+    crate::config::config_dir().join("cache")
 }
 
 fn cache_dir_for() -> PathBuf {

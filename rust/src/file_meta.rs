@@ -33,7 +33,6 @@
 use std::collections::HashMap;
 use std::fs::{File, FileTimes, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
-use std::os::windows::fs::{FileTimesExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread::JoinHandle;
@@ -104,18 +103,29 @@ fn kind_of(path: &str) -> &'static str {
 /// Mesma regra do `IsFileCloudOnly` do Bridge: o atributo é metadado local e não
 /// dispara o download. Ler (ou escrever) o fim do arquivo dispararia.
 fn is_cloud_only(path: &str) -> bool {
-    use std::os::windows::fs::MetadataExt;
-    std::fs::metadata(path).map(|m| m.file_attributes() & FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS != 0).unwrap_or(false)
+    std::fs::metadata(path).map(|m| crate::win::file_attributes(&m) & FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS != 0).unwrap_or(false)
 }
 
 /// Tamanho + data de modificação: muda quando o arquivo foi trocado ou copiado por
 /// cima. Igual ao guardado = nem precisa ler o rodapé.
 fn file_sig(path: &str) -> String {
-    use std::os::windows::fs::MetadataExt;
     match std::fs::metadata(path) {
-        Ok(m) => format!("{}:{}", m.len(), m.last_write_time()),
+        Ok(m) => format!("{}:{}", m.len(), write_time(&m)),
         Err(_) => String::new(),
     }
+}
+
+/// A data de modificação como número: no Windows, o `FILETIME` (o formato que as marcas
+/// já guardadas usam); fora dele, os nanossegundos desde 1970.
+#[cfg(windows)]
+fn write_time(m: &std::fs::Metadata) -> u64 {
+    use std::os::windows::fs::MetadataExt;
+    m.last_write_time()
+}
+
+#[cfg(not(windows))]
+fn write_time(m: &std::fs::Metadata) -> u64 {
+    m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos() as u64)
 }
 
 fn read_at(f: &mut File, pos: u64, count: usize) -> Vec<u8> {
@@ -233,7 +243,7 @@ fn read_tail_block_h(f: &mut File, size: u64) -> Option<(String, u64)> {
 }
 
 fn open_read(path: &str) -> std::io::Result<File> {
-    OpenOptions::new().read(true).share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE).open(path)
+    crate::win::share_mode(OpenOptions::new().read(true), FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE).open(path)
 }
 
 /// Lê o bloco do fim do arquivo (JSON), se houver e estiver íntegro.
@@ -403,7 +413,7 @@ fn write_tail_block(path: &str, json: &str) -> WriteResult {
     // Só FILE_SHARE_READ: se OUTRO processo tem o arquivo aberto para escrita (o OBS
     // gravando, uma cópia em curso), a abertura falha e tentamos depois — nunca
     // escrevemos por baixo de quem está escrevendo.
-    let mut f = match OpenOptions::new().read(true).write(true).share_mode(FILE_SHARE_READ).open(path) {
+    let mut f = match crate::win::share_mode(OpenOptions::new().read(true).write(true), FILE_SHARE_READ).open(path) {
         Ok(f) => f,
         Err(e) => {
             return match e.raw_os_error() {
@@ -425,7 +435,7 @@ fn write_tail_block(path: &str, json: &str) -> WriteResult {
             t = t.set_modified(m);
         }
         if let Ok(c) = md.created() {
-            t = t.set_created(c);
+            t = crate::win::with_created(t, c);
         }
         t
     };
@@ -444,7 +454,7 @@ fn write_tail_block(path: &str, json: &str) -> WriteResult {
     let _ = f.set_times(times);
     drop(f);
     // De novo depois de fechar: garante que o fechamento não carimbou "agora".
-    if let Ok(g) = OpenOptions::new().write(true).share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE).open(path) {
+    if let Ok(g) = crate::win::share_mode(OpenOptions::new().write(true), FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE).open(path) {
         let _ = g.set_times(times);
     }
     WriteResult::Ok
@@ -782,11 +792,11 @@ pub fn rename_path(old: &str, new: &str) {
     for k in keys {
         let new_path = if k == old_l {
             new.to_owned()
-        } else if k.starts_with(&format!("{old_l}\\")) {
+        } else if k.starts_with(&format!("{old_l}{}", std::path::MAIN_SEPARATOR)) {
             let orig = &q.paths[&k];
             // O resto vem do caminho ORIGINAL (caixa preservada), depois do prefixo.
             let rest: String = orig.chars().skip(old_l.chars().count() + 1).collect();
-            format!("{}\\{rest}", new.trim_end_matches(['\\', '/']))
+            format!("{}{}{rest}", new.trim_end_matches(['\\', '/']), std::path::MAIN_SEPARATOR)
         } else {
             continue;
         };

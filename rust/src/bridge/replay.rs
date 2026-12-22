@@ -15,9 +15,13 @@ use std::cell::RefCell;
 use std::path::Path;
 use std::time::Instant;
 
+#[cfg(windows)]
 use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX};
+#[cfg(windows)]
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
-use windows::Win32::System::Threading::{GetCurrentProcess, GetCurrentProcessId, GetProcessTimes};
+#[cfg(windows)]
+use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+#[cfg(windows)]
 use windows::Win32::Foundation::FILETIME;
 
 use crate::types::RecordingMeta;
@@ -106,10 +110,9 @@ pub fn max_sec_cfg() -> i32 {
 /// Teto de memória NESTA máquina (RAM instalada − reserva). Vale pra UI
 /// (último item do seletor) e pro clamp do config — inclusive editado à mão.
 pub fn mem_limit_mb() -> i32 {
-    let mut ms = MEMORYSTATUSEX { dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
     let mut r = REPLAY_MAX_MB as i64;
-    if unsafe { GlobalMemoryStatusEx(&mut ms) }.is_ok() {
-        r = ms.ullTotalPhys as i64 / (1024 * 1024) - REPLAY_RAM_RESERVE_MB;
+    if let Some((total, _)) = system_memory() {
+        r = total as i64 / (1024 * 1024) - REPLAY_RAM_RESERVE_MB;
     }
     // Pouca RAM: o mínimo ainda vale, senão o buffer nunca ligaria.
     r.clamp(REPLAY_MIN_MB as i64, REPLAY_MAX_MB as i64) as i32
@@ -134,24 +137,57 @@ fn gb(bytes: u64) -> String {
 /// (memória privada comprometida, working set) do processo, em bytes. O "privado" do
 /// gerenciador de tarefas: o working set encolhe quando o Windows apara o processo —
 /// justo o que acontece sob pressão.
+#[cfg(windows)]
 pub fn process_memory() -> (u64, u64) {
     let mut pm = PROCESS_MEMORY_COUNTERS_EX { cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32, ..Default::default() };
     let ok = unsafe { GetProcessMemoryInfo(GetCurrentProcess(), &mut pm as *mut _ as *mut PROCESS_MEMORY_COUNTERS, pm.cb).is_ok() };
     if ok { (pm.PrivateUsage as u64, pm.WorkingSetSize as u64) } else { (0, 0) }
 }
 
+/// Fora do Windows, pelo `/proc/self/status`: a memória anônima residente (o "privado") e o
+/// residente inteiro (o working set).
+#[cfg(not(windows))]
+pub fn process_memory() -> (u64, u64) {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+    (proc_kb(&status, "RssAnon:") * 1024, proc_kb(&status, "VmRSS:") * 1024)
+}
+
+/// O número em kB de uma linha `Nome:   123 kB` do `/proc` (0 sem ela).
+#[cfg(not(windows))]
+fn proc_kb(text: &str, key: &str) -> u64 {
+    text.lines()
+        .find_map(|l| l.strip_prefix(key))
+        .and_then(|v| v.split_whitespace().next())
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(0)
+}
+
+/// (RAM instalada, RAM livre) em bytes.
+#[cfg(windows)]
+fn system_memory() -> Option<(u64, u64)> {
+    let mut ms = MEMORYSTATUSEX { dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+    unsafe { GlobalMemoryStatusEx(&mut ms) }.ok()?;
+    Some((ms.ullTotalPhys, ms.ullAvailPhys))
+}
+
+#[cfg(not(windows))]
+fn system_memory() -> Option<(u64, u64)> {
+    let info = std::fs::read_to_string("/proc/meminfo").ok()?;
+    let total = proc_kb(&info, "MemTotal:");
+    (total > 0).then(|| (total * 1024, proc_kb(&info, "MemAvailable:") * 1024))
+}
+
 /// Uma linha nas bordas do buffer e a cada 30 s: sem isso não há como separar
 /// depois "o jogo travou pelo buffer" de "travou por outra coisa".
 pub fn log_mem_usage(when: &str) {
     let (priv_, ws) = process_memory();
-    let mut ms = MEMORYSTATUSEX { dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
-    let _ = unsafe { GlobalMemoryStatusEx(&mut ms) };
+    let (total, avail) = system_memory().unwrap_or_default();
     log!(
         "Buffer RAM [{when}]: NoOBS privado={} working set={} | sistema livre={} de {}",
         gb(priv_),
         gb(ws),
-        gb(ms.ullAvailPhys),
-        gb(ms.ullTotalPhys)
+        gb(avail),
+        gb(total)
     );
 }
 
@@ -451,6 +487,19 @@ pub fn restart_for_encoder_change(what: &str) {
 // Monitor de desempenho
 // ---------------------------------------------------------------------------
 
+/// O tempo de CPU do processo (usuário + kernel), em unidades de 100 ns. Fora do Windows,
+/// pelo `/proc/self/stat` (em tiques de 1/100 s, o `CLK_TCK` do Linux).
+#[cfg(not(windows))]
+fn process_cpu_100ns() -> u64 {
+    let stat = std::fs::read_to_string("/proc/self/stat").unwrap_or_default();
+    // Depois do nome entre parênteses: o 14º e o 15º campos são utime e stime.
+    let after = stat.rsplit_once(')').map(|(_, rest)| rest).unwrap_or("");
+    let fields: Vec<&str> = after.split_whitespace().collect();
+    let ticks = |i: usize| fields.get(i).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+    (ticks(11) + ticks(12)) * 100_000
+}
+
+#[cfg(windows)]
 fn process_cpu_100ns() -> u64 {
     let (mut c, mut e, mut k, mut u) = (FILETIME::default(), FILETIME::default(), FILETIME::default(), FILETIME::default());
     if unsafe { GetProcessTimes(GetCurrentProcess(), &mut c, &mut e, &mut k, &mut u) }.is_err() {
@@ -519,7 +568,7 @@ fn perf_tick() {
         );
         with(|s| s.perf_prev = Some(st));
     }
-    let gpu = match gpu_usage::sample(unsafe { GetCurrentProcessId() }) {
+    let gpu = match gpu_usage::sample(std::process::id()) {
         s if s.is_empty() => "sem contador".to_owned(),
         s => s,
     };

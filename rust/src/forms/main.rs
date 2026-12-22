@@ -120,7 +120,11 @@ impl FrmMain {
     }
 
     /// Os monitores mudaram (entrou, saiu, outra resolução): o aviso vem do sistema.
-    pub fn system_monitors_changed(&mut self, _ui: &mut Ui, _sender: ComponentId, _args: &EventArgs) {
+    pub fn system_monitors_changed(&mut self, ui: &mut Ui, _sender: ComponentId, _args: &EventArgs) {
+        // Fora do Windows a lista dos monitores é a do Aylis, copiada aqui para as workers.
+        #[cfg(not(windows))]
+        crate::win_preview::update(ui.monitors());
+        let _ = ui;
         crate::bridge::on_display_change();
     }
 

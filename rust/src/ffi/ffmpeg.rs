@@ -15,10 +15,25 @@ use std::sync::OnceLock;
 
 use crate::dll_api;
 
+#[cfg(windows)]
 pub const LIB_AVFORMAT: &str = "avformat-61.dll";
+#[cfg(windows)]
 pub const LIB_AVCODEC: &str = "avcodec-61.dll";
+#[cfg(windows)]
 pub const LIB_AVUTIL: &str = "avutil-59.dll";
+#[cfg(windows)]
 pub const LIB_SWSCALE: &str = "swscale-8.dll";
+
+// Fora do Windows, as mesmas versões principais (as posições dos campos lidos aqui são as
+// dessas versões), pelo nome do `soname`.
+#[cfg(not(windows))]
+pub const LIB_AVFORMAT: &str = "libavformat.so.61";
+#[cfg(not(windows))]
+pub const LIB_AVCODEC: &str = "libavcodec.so.61";
+#[cfg(not(windows))]
+pub const LIB_AVUTIL: &str = "libavutil.so.59";
+#[cfg(not(windows))]
+pub const LIB_SWSCALE: &str = "libswscale.so.8";
 
 pub const AV_TIME_BASE: i64 = 1_000_000;
 /// `AV_LOG_ERROR` do `libavutil/log.h`.
@@ -353,8 +368,20 @@ pub struct FfmpegApi {
 }
 
 fn open(name: &str) -> Result<libloading::Library, String> {
+    // Fora do Windows, primeiro a cópia ao lado do executável (a que o pacote leva). O RUNPATH
+    // `$ORIGIN` do executável não vale para as dependências de uma `.so` aberta aqui: elas se
+    // acham pelo `soname` das já abertas, por isso o `api` abre na ordem das dependências.
+    #[cfg(not(windows))]
+    if let Some(path) = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.join(name))).filter(|p| p.is_file()) {
+        return unsafe { libloading::Library::new(&path) }.map_err(|e| format!("{}: {e}", path.display()));
+    }
     unsafe { libloading::Library::new(name) }.map_err(|e| format!("{name}: {e}"))
 }
+
+/// A `libswresample`, que o `avcodec` pede e o NoOBS não chama: aberta antes dele (e nunca
+/// fechada) para a dependência se achar pelo `soname`. Sem ela ao lado, o sistema resolve.
+#[cfg(not(windows))]
+const LIB_SWRESAMPLE: &str = "libswresample.so.5";
 
 /// As quatro DLLs, carregadas sob demanda. `Err` = alguma faltou.
 pub fn api() -> Result<&'static FfmpegApi, String> {
@@ -365,16 +392,30 @@ pub fn api() -> Result<&'static FfmpegApi, String> {
         // lê com o `getenv` do runtime C (o UCRT, dentro do avcodec), que guarda uma cópia das
         // variáveis feita ao abrir o processo: o `set_var` do Rust não chega nela, o `_putenv_s`
         // grava nas duas.
+        #[cfg(windows)]
         if std::env::var_os("SVT_LOG").is_none() {
             extern "C" {
                 fn _putenv_s(name: *const c_char, value: *const c_char) -> c_int;
             }
             _putenv_s(c"SVT_LOG".as_ptr(), c"1".as_ptr());
         }
+        // Fora do Windows o `getenv` da libc lê o mesmo ambiente do `set_var`.
+        #[cfg(not(windows))]
+        if std::env::var_os("SVT_LOG").is_none() {
+            std::env::set_var("SVT_LOG", "1");
+        }
+        // Na ordem das dependências (util, swresample, codec, format): fora do Windows cada uma
+        // acha as anteriores pelo `soname` (veja `open`).
+        let util = AvUtilApi::load(open(LIB_AVUTIL)?).map_err(|e| err(LIB_AVUTIL, e))?;
+        #[cfg(not(windows))]
+        if let Ok(lib) = open(LIB_SWRESAMPLE) {
+            std::mem::forget(lib);
+        }
+        let codec = AvCodecApi::load(open(LIB_AVCODEC)?).map_err(|e| err(LIB_AVCODEC, e))?;
         let api = FfmpegApi {
             format: AvFormatApi::load(open(LIB_AVFORMAT)?).map_err(|e| err(LIB_AVFORMAT, e))?,
-            codec: AvCodecApi::load(open(LIB_AVCODEC)?).map_err(|e| err(LIB_AVCODEC, e))?,
-            util: AvUtilApi::load(open(LIB_AVUTIL)?).map_err(|e| err(LIB_AVUTIL, e))?,
+            codec,
+            util,
             scale: SwScaleApi::load(open(LIB_SWSCALE)?).map_err(|e| err(LIB_SWSCALE, e))?,
         };
         // Só os erros: o resto (o resumo do x264, o "VBAQ is not supported" do AMF, o Qavg do

@@ -10,23 +10,39 @@
 //! em worker e usar `queue` para devolver o resultado.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::Mutex;
 
+#[cfg(windows)]
+use std::sync::atomic::{AtomicIsize, Ordering};
+#[cfg(windows)]
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+#[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 
 /// Mensagem privada que acorda o `GetMessage`.
+#[cfg(windows)]
 pub const WM_APP_WAKE: u32 = WM_APP + 1;
 
 type Job = Box<dyn FnOnce() + Send + 'static>;
 
 static QUEUE: Mutex<VecDeque<Job>> = Mutex::new(VecDeque::new());
+#[cfg(windows)]
 static WAKE_HWND: AtomicIsize = AtomicIsize::new(0);
+/// Fora do Windows não há janela oculta: o `Poster` do Aylis acorda a thread da tela, que
+/// drena a fila.
+#[cfg(not(windows))]
+static WAKE_POSTER: std::sync::OnceLock<aylis::prelude::Poster> = std::sync::OnceLock::new();
 
 /// Registra a janela que recebe o `WM_APP_WAKE`.
+#[cfg(windows)]
 pub fn set_wake_window(hwnd: HWND) {
     WAKE_HWND.store(hwnd.0 as isize, Ordering::SeqCst);
+}
+
+/// Registra o `Poster` da tela, que acorda a main para drenar a fila.
+#[cfg(not(windows))]
+pub fn set_wake_poster(poster: aylis::prelude::Poster) {
+    let _ = WAKE_POSTER.set(poster);
 }
 
 /// Enfileira `job` para rodar na main thread. Seguro de qualquer thread.
@@ -35,11 +51,23 @@ pub fn set_wake_window(hwnd: HWND) {
 /// referência.
 pub fn queue(job: impl FnOnce() + Send + 'static) {
     QUEUE.lock().unwrap_or_else(|p| p.into_inner()).push_back(Box::new(job));
+    wake();
+}
+
+#[cfg(windows)]
+fn wake() {
     let hwnd = WAKE_HWND.load(Ordering::SeqCst);
     if hwnd != 0 {
         unsafe {
             let _ = PostMessageW(Some(HWND(hwnd as *mut _)), WM_APP_WAKE, WPARAM(0), LPARAM(0));
         }
+    }
+}
+
+#[cfg(not(windows))]
+fn wake() {
+    if let Some(poster) = WAKE_POSTER.get() {
+        poster.post(|_| drain());
     }
 }
 

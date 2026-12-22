@@ -10,7 +10,9 @@
 
 use std::sync::OnceLock;
 
+#[cfg(windows)]
 use windows::core::PCWSTR;
+#[cfg(windows)]
 use windows::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
 
 const RATE: u32 = 48_000;
@@ -73,11 +75,15 @@ fn play(wav: &'static [u8]) {
         let _ = wav;
         return;
     }
+    #[cfg(windows)]
     #[allow(unreachable_code)]
     unsafe {
         // Com SND_MEMORY o "nome" é o ponteiro pros bytes do WAV.
         let _ = PlaySoundW(PCWSTR(wav.as_ptr() as *const u16), None, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
     }
+    // Fora do Windows ainda sem som (vem com o áudio do Aylis).
+    #[cfg(not(windows))]
+    let _ = wav;
 }
 
 /// C5 → G5: sobe, "abrir".

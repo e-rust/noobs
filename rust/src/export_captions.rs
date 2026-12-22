@@ -14,9 +14,12 @@
 //! converter para RGB). Os objetos GDI nascem e morrem na MESMA thread (exigência
 //! do GDI): a da exportação.
 
+#[cfg(windows)]
 use std::ffi::c_void;
 
+#[cfg(windows)]
 use windows::Win32::Foundation::{COLORREF, RECT};
+#[cfg(windows)]
 use windows::Win32::Graphics::Gdi::{
     CreateCompatibleDC, CreateDIBSection, CreateFontW, DeleteDC, DeleteObject, DrawTextW, GdiFlush, GetTextMetricsW,
     SelectObject, SetBkMode, SetTextColor, ANTIALIASED_QUALITY, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, CLIP_DEFAULT_PRECIS,
@@ -25,6 +28,7 @@ use windows::Win32::Graphics::Gdi::{
 };
 
 use crate::ffi::ffmpeg::AVFrame;
+#[cfg(windows)]
 use crate::log;
 
 /// Tamanho da letra em fração da ALTURA do quadro de saída: 4,5% é ~48 px em
@@ -58,6 +62,25 @@ struct Chunk {
     text: String,
 }
 
+/// Fora do Windows a legenda ainda não é desenhada (o texto é pelo GDI): a exportação com
+/// legenda queimada volta com o motivo.
+#[cfg(not(windows))]
+pub struct CaptionBurner;
+
+#[cfg(not(windows))]
+impl CaptionBurner {
+    pub fn new(_out_w: i32, _out_h: i32, _turns: &[CaptionTurn]) -> Result<Self, String> {
+        Err(crate::lang::tr("A legenda no vídeo ainda não existe nesta plataforma."))
+    }
+
+    pub fn chunk_count(&self) -> usize {
+        0
+    }
+
+    pub fn blend_at(&mut self, _src_sec: f64, _frame: &mut AVFrame) {}
+}
+
+#[cfg(windows)]
 pub struct CaptionBurner {
     out_w: i32,
     out_h: i32,
@@ -91,10 +114,12 @@ pub struct CaptionBurner {
     chroma_a: Vec<u8>,
 }
 
+#[cfg(windows)]
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().collect()
 }
 
+#[cfg(windows)]
 impl CaptionBurner {
     pub fn new(out_w: i32, out_h: i32, turns: &[CaptionTurn]) -> Result<Self, String> {
         let font_px = ((out_h as f64 * CAPTION_FONT_FRACTION).round_ties_even() as i32).clamp(CAPTION_FONT_MIN, CAPTION_FONT_MAX);
@@ -414,6 +439,7 @@ impl CaptionBurner {
     }
 }
 
+#[cfg(windows)]
 impl Drop for CaptionBurner {
     fn drop(&mut self) {
         unsafe {

@@ -673,12 +673,11 @@ fn file_name(p: &str) -> String {
 
 /// Cópia das datas de criação e modificação (`SetCreationTime`/`SetLastWriteTime`).
 fn copy_file_times(from: &str, to: &str) -> std::io::Result<()> {
-    use std::os::windows::fs::FileTimesExt;
     let md = std::fs::metadata(from)?;
     let modified: SystemTime = md.modified()?;
     let mut times = std::fs::FileTimes::new().set_modified(modified);
     if let Ok(created) = md.created() {
-        times = times.set_created(created);
+        times = crate::win::with_created(times, created);
     }
     std::fs::OpenOptions::new().write(true).open(to)?.set_times(times)
 }

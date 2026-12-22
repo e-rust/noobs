@@ -411,7 +411,7 @@
   "locale": "pt-BR",
   "publish": {
     "app_name": "NoOBS",
-    "version": "0.0.31-beta",
+    "version": "0.0.32-beta",
     "icon": "assets/images/icon.png",
     "publisher": "e-rust",
     "windows": {
@@ -430,6 +430,14 @@
       "data_dir": [
         "{localappdata}\\NoOBS"
       ]
+    },
+    "linux": {
+      "installer": "deb",
+      "description": "Gravador de tela com motor de captura próprio",
+      "files": [
+        "runtime/linux/lib*"
+      ],
+      "autostart_args": "/autostart"
     }
   },
   "render": {
@@ -449,6 +457,8 @@
   },
   "present": "composition",
   "platforms": [
-    "windows"
-  ]
+    "windows",
+    "linux"
+  ],
+  "allow_screen_capture": true
 }

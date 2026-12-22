@@ -1,14 +1,21 @@
-//! Pequenos helpers Win32 compartilhados (strings largas, MessageBox, caminhos).
+//! Pequenos helpers compartilhados (strings largas, MessageBox, ícone, locale). O que é do
+//! Windows fica em `#[cfg(windows)]`, com o equivalente das outras plataformas ao lado.
 
+#[cfg(windows)]
 use windows::core::{HSTRING, PCWSTR};
+#[cfg(windows)]
 use windows::Win32::Foundation::HWND;
+#[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK, MB_TOPMOST};
 
 /// `&str` → UTF-16 terminado em zero.
+#[allow(dead_code)]
 pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
+/// A caixa de erro de antes da tela existir (falta um arquivo do runtime).
+#[cfg(windows)]
 pub fn message_box(title: &str, text: &str) {
     unsafe {
         MessageBoxW(
@@ -20,12 +27,22 @@ pub fn message_box(title: &str, text: &str) {
     }
 }
 
+/// Fora do Windows não há caixa de sistema sem a tela: o erro vai para o log e para o
+/// terminal.
+#[cfg(not(windows))]
+pub fn message_box(title: &str, text: &str) {
+    crate::log!("{title}: {text}");
+    eprintln!("{title}: {text}");
+}
+
 /// O recurso de ícone do app: o 1, que o `aylis_build` embute do ícone do projeto
 /// (`publish.icon`).
+#[cfg(windows)]
 const APP_ICON: windows::core::PCWSTR = windows::core::PCWSTR(1 as *const u16);
 
 /// Ícone do app (o do projeto, embutido pelo `aylis_build`); `IDI_APPLICATION` se
 /// faltar. Ícone de recurso é compartilhado: não precisa de `DestroyIcon`.
+#[cfg(windows)]
 pub fn main_icon() -> windows::Win32::UI::WindowsAndMessaging::HICON {
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::WindowsAndMessaging::{LoadIconW, IDI_APPLICATION};
@@ -49,7 +66,17 @@ pub fn main_icon_png(size: i32) -> Option<Vec<u8>> {
     main_icon_rgba(size).map(|(w, h, rgba)| encode_png_rgba(w, h, &rgba))
 }
 
+/// O ícone do app em RGBA (largura, altura, pixels): a logo do "Sobre". Fora do Windows não
+/// há recurso no executável: o PNG do projeto, embutido aqui (o tamanho fica o dele).
+#[cfg(not(windows))]
+pub fn main_icon_rgba(_size: i32) -> Option<(u32, u32, Vec<u8>)> {
+    static ICON_PNG: &[u8] = include_bytes!("../../assets/images/icon.png");
+    let img = image::load_from_memory_with_format(ICON_PNG, image::ImageFormat::Png).ok()?.into_rgba8();
+    Some((img.width(), img.height(), img.into_raw()))
+}
+
 /// O ícone do app em RGBA (largura, altura, pixels): a logo do "Sobre".
+#[cfg(windows)]
 pub fn main_icon_rgba(size: i32) -> Option<(u32, u32, Vec<u8>)> {
     use windows::Win32::Foundation::HINSTANCE;
     use windows::Win32::Graphics::Gdi::{
@@ -157,6 +184,50 @@ pub fn encode_png_rgba(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
     out
 }
 
+/// Abre com o compartilhamento do Windows (`FILE_SHARE_*`, quem mais pode abrir o arquivo
+/// junto). Fora dele a abertura não trava os outros: as opções ficam como estão.
+pub fn share_mode(opts: &mut std::fs::OpenOptions, mode: u32) -> &mut std::fs::OpenOptions {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        opts.share_mode(mode)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = mode;
+        opts
+    }
+}
+
+/// Os atributos do arquivo no Windows (`FILE_ATTRIBUTE_*`); fora dele, nenhum.
+pub fn file_attributes(m: &std::fs::Metadata) -> u32 {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        m.file_attributes()
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = m;
+        0
+    }
+}
+
+/// A data de criação nas datas a gravar; fora do Windows o sistema não deixa mudar a
+/// criação, e elas ficam como estão.
+pub fn with_created(times: std::fs::FileTimes, created: std::time::SystemTime) -> std::fs::FileTimes {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::FileTimesExt;
+        times.set_created(created)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = created;
+        times
+    }
+}
+
 /// O tema do sistema agora, sem a tela (o NoOBS escolhe o tema antes de abri-la).
 pub fn detect_system_theme() -> &'static str {
     match aylis::platform::system_appearance() {
@@ -212,7 +283,13 @@ mod png_tests {
 }
 
 /// Build do Windows pelo registro (`CurrentBuildNumber`): o `GetVersionEx`
-/// mente sem manifesto de compatibilidade.
+/// mente sem manifesto de compatibilidade. Fora do Windows, 0.
+#[cfg(not(windows))]
+pub fn windows_build() -> u32 {
+    0
+}
+
+#[cfg(windows)]
 pub fn windows_build() -> u32 {
     use windows::core::w;
     use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};

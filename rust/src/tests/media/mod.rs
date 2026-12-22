@@ -23,10 +23,17 @@ pub fn dlls() -> bool {
     static DIR: Once = Once::new();
     DIR.call_once(|| {
         let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("runtime");
-        let w = crate::win::wide(&dir.to_string_lossy());
-        unsafe {
-            let _ = windows::Win32::System::LibraryLoader::SetDllDirectoryW(windows::core::PCWSTR(w.as_ptr()));
+        #[cfg(windows)]
+        {
+            let w = crate::win::wide(&dir.to_string_lossy());
+            unsafe {
+                let _ = windows::Win32::System::LibraryLoader::SetDllDirectoryW(windows::core::PCWSTR(w.as_ptr()));
+            }
         }
+        // Fora do Windows as bibliotecas do FFmpeg são as do sistema (ou as do
+        // `LD_LIBRARY_PATH`).
+        #[cfg(not(windows))]
+        let _ = dir;
     });
     crate::ffi::ffmpeg::ffmpeg_lib_available()
 }

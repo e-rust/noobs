@@ -19,15 +19,8 @@ use super::{countdown, post_json, recording};
 /// O retângulo recortado pela área de trabalho virtual de AGORA: um monitor
 /// desligado não pode virar um pedaço preto (ou o vídeo inteiro preto).
 pub fn clamp_to_screen(a: AreaRect) -> Option<AreaRect> {
-    use windows::Win32::UI::WindowsAndMessaging::*;
-    let (vx, vy, vw, vh) = unsafe {
-        (
-            GetSystemMetrics(SM_XVIRTUALSCREEN),
-            GetSystemMetrics(SM_YVIRTUALSCREEN),
-            GetSystemMetrics(SM_CXVIRTUALSCREEN),
-            GetSystemMetrics(SM_CYVIRTUALSCREEN),
-        )
-    };
+    let vs = crate::screenshot::virtual_screen();
+    let (vx, vy, vw, vh) = (vs.x, vs.y, vs.w, vs.h);
     let l = a.x.max(vx);
     let t = a.y.max(vy);
     let r = (a.x + a.w).min(vx + vw);

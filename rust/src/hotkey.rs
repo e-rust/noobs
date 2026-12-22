@@ -7,12 +7,12 @@
 //! `PageUp`, `PageDown`, setas, `Numpad0..9`, `NumpadAdd`…, pontuação OEM e
 //! as teclas de mídia. Exemplo: `Ctrl+Shift+F9`. Vazio = nenhum atalho.
 
-use windows::Win32::UI::Input::KeyboardAndMouse::{MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_WIN};
-
-pub const MOD_CTRL: u32 = MOD_CONTROL.0;
-pub const MOD_SHIFT_: u32 = MOD_SHIFT.0;
-pub const MOD_ALT_: u32 = MOD_ALT.0;
-pub const MOD_WIN_: u32 = MOD_WIN.0;
+// Os valores do `MOD_*` do Win32 (o formato guardado das combinações), em todas as
+// plataformas.
+pub const MOD_CTRL: u32 = 0x0002;
+pub const MOD_SHIFT_: u32 = 0x0004;
+pub const MOD_ALT_: u32 = 0x0001;
+pub const MOD_WIN_: u32 = 0x0008;
 
 // VK codes usados aqui (Win32). Declarados locais pra a tabela ficar legível.
 const VK_BACK: u32 = 0x08;
@@ -92,6 +92,28 @@ pub fn aylis_shortcut(hk: HotkeySpec) -> Option<String> {
 }
 
 /// O caractere que a tecla `vk` dá no layout de agora, sem Shift (`None`: nenhum).
+/// Fora do Windows não há como perguntar o layout sem a tela: o do teclado americano, o
+/// mesmo que o código da tecla quer dizer.
+#[cfg(not(windows))]
+fn layout_char(vk: u32) -> Option<String> {
+    let c = match vk {
+        0xBA => ';',
+        0xBB => '=',
+        0xBC => ',',
+        0xBD => '-',
+        0xBE => '.',
+        0xBF => '/',
+        0xC0 => '`',
+        0xDB => '[',
+        0xDC => '\\',
+        0xDD => ']',
+        0xDE => '\'',
+        _ => return None,
+    };
+    Some(c.to_string())
+}
+
+#[cfg(windows)]
 fn layout_char(vk: u32) -> Option<String> {
     use windows::Win32::UI::Input::KeyboardAndMouse::{MapVirtualKeyW, MAPVK_VK_TO_CHAR};
     // SAFETY: só consulta o layout do teclado. O bit alto marca a tecla morta (o acento).

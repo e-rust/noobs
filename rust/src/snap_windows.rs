@@ -5,13 +5,24 @@
 //! próprio editor. As partes são as janelas filhas (a página do navegador, a lista de arquivos,
 //! uma caixa de texto); o app que desenha tudo numa janela só não tem partes.
 
+//!
+//! Fora do Windows ainda não há lista de janelas (no Wayland nem existe): o print fica sem o
+//! encaixe.
+
+#[cfg(windows)]
 use std::ffi::c_void;
+#[cfg(windows)]
 use std::mem::size_of;
 
+#[cfg(windows)]
 use windows::core::BOOL;
+#[cfg(windows)]
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, RECT};
+#[cfg(windows)]
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS};
+#[cfg(windows)]
 use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, MonitorFromWindow, HDC, HMONITOR, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+#[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumChildWindows, EnumWindows, GetClassNameW, GetLayeredWindowAttributes, GetWindowLongPtrW, GetWindowRect, IsIconic, IsWindowVisible, IsZoomed, GWL_EXSTYLE,
     LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA, WS_EX_LAYERED, WS_EX_TRANSPARENT,
@@ -102,10 +113,18 @@ pub fn gather(list: &[SnapWindow], a: (i32, i32), b: (i32, i32), up: usize) -> O
     out
 }
 
+/// As janelas à vista agora (sem lista nesta plataforma).
+#[cfg(not(windows))]
+pub fn list() -> Vec<SnapWindow> {
+    Vec::new()
+}
+
+#[cfg(windows)]
 fn area(r: RECT) -> AreaRect {
     AreaRect { x: r.left, y: r.top, w: r.right - r.left, h: r.bottom - r.top }
 }
 
+#[cfg(windows)]
 fn window_rect(h: HWND) -> Option<AreaRect> {
     let mut r = RECT::default();
     unsafe { GetWindowRect(h, &mut r) }.ok()?;
@@ -113,6 +132,7 @@ fn window_rect(h: HWND) -> Option<AreaRect> {
 }
 
 /// A janela como aparece: sem a sombra e, maximizada, sem a borda que sai da tela.
+#[cfg(windows)]
 fn visible_rect(h: HWND) -> Option<AreaRect> {
     let mut r = RECT::default();
     let frame = unsafe { DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut RECT as *mut c_void, size_of::<RECT>() as u32) }.is_ok();
@@ -127,6 +147,7 @@ fn visible_rect(h: HWND) -> Option<AreaRect> {
 
 /// Janela que o usuário não vê ou que o mouse atravessa (outra área de trabalho, sobreposições
 /// transparentes), e o fundo da área de trabalho (ali valem os monitores).
+#[cfg(windows)]
 fn ignored(h: HWND) -> bool {
     unsafe {
         if !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() {
@@ -151,6 +172,7 @@ fn ignored(h: HWND) -> bool {
 }
 
 /// A classe da janela (no log, no lugar do título, que pode ter dado do usuário).
+#[cfg(windows)]
 fn class_name(h: HWND) -> String {
     let mut buf = [0u16; 64];
     let n = unsafe { GetClassNameW(h, &mut buf) } as usize;
@@ -160,6 +182,7 @@ fn class_name(h: HWND) -> String {
 /// Quantas janelas (as da frente) vão ao log a cada print.
 const LOGGED: usize = 12;
 
+#[cfg(windows)]
 unsafe extern "system" fn child_proc(h: HWND, lparam: LPARAM) -> BOOL {
     let win = &mut *(lparam.0 as *mut SnapWindow);
     if IsWindowVisible(h).as_bool() {
@@ -170,6 +193,7 @@ unsafe extern "system" fn child_proc(h: HWND, lparam: LPARAM) -> BOOL {
     true.into()
 }
 
+#[cfg(windows)]
 unsafe extern "system" fn window_proc(h: HWND, lparam: LPARAM) -> BOOL {
     let list = &mut *(lparam.0 as *mut Vec<SnapWindow>);
     if ignored(h) {
@@ -186,6 +210,7 @@ unsafe extern "system" fn window_proc(h: HWND, lparam: LPARAM) -> BOOL {
     true.into()
 }
 
+#[cfg(windows)]
 unsafe extern "system" fn monitor_proc(_: HMONITOR, _: HDC, r: *mut RECT, lparam: LPARAM) -> BOOL {
     let list = &mut *(lparam.0 as *mut Vec<SnapWindow>);
     list.push(SnapWindow { rect: area(*r), parts: Vec::new(), desktop: true });
@@ -193,6 +218,7 @@ unsafe extern "system" fn monitor_proc(_: HMONITOR, _: HDC, r: *mut RECT, lparam
 }
 
 /// As janelas à vista agora, a mais à frente primeiro, e os monitores no fim.
+#[cfg(windows)]
 pub fn list() -> Vec<SnapWindow> {
     let mut out: Vec<SnapWindow> = Vec::new();
     let data = LPARAM(&mut out as *mut Vec<SnapWindow> as isize);
@@ -235,6 +261,7 @@ mod tests {
     }
 
     /// As janelas de verdade: todas com tamanho, com os monitores no fim.
+    #[cfg(windows)]
     #[test]
     fn lista_as_janelas_e_os_monitores() {
         let l = list();

@@ -20,18 +20,30 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
+#[cfg(windows)]
 use windows::Win32::System::WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED};
 
-use super::audio::{AudioDevice, AudioSource, WasapiSource, CHANNELS};
+#[cfg(not(windows))]
+use super::audio::AylisSource as DeviceSource;
+#[cfg(windows)]
+use super::audio::WasapiSource as DeviceSource;
+use super::audio::{AudioDevice, AudioSource, CHANNELS};
 use super::clock::{now_ns, FrameGrid, Sleeper};
 use super::encode::{AudioEncoder, AvAacEncoder, AvVideoEncoder, StreamInfo, VideoEncoder, VideoEncoderConfig};
-use super::gpu::{Compositor, Device, Nv12Converter, Rect};
+#[cfg(not(windows))]
+use super::gpu::{Canvas, ScreenSource};
+#[cfg(windows)]
+use super::gpu::{Compositor, Device, Nv12Converter};
+use super::gpu::Rect;
 use super::mixer::{block_start_ns, AudioMixer, MixInput, BLOCK_FRAMES, MIX_DELAY_NS};
+#[cfg(windows)]
 use super::motion::{Mask, MotionDetector};
 use super::priority::{MmcssThread, ProcessBoost};
 use super::router::{Cmd, FileDone, Msg, Router, RouterStats};
 use super::layout::fit_inside;
+#[cfg(windows)]
 use super::video::{VideoSource, WgcSource, WgcTarget};
+#[cfg(windows)]
 use super::webcam::WebcamSource;
 use crate::log;
 
@@ -44,6 +56,10 @@ pub enum VideoTarget {
     Window { hwnd: isize, client_area: bool },
     /// Webcam pelo nome amigável (vazio = a primeira).
     Webcam(String),
+    /// Um retângulo da área de trabalho (um monitor), fora do Windows: lá a captura é pelo
+    /// retângulo, não pelo `HMONITOR`.
+    #[cfg(not(windows))]
+    Desktop { x: i32, y: i32, w: u32, h: u32 },
 }
 
 /// Uma fonte no canvas: o que capturar, que pedaço dela e onde desenhar.
@@ -227,7 +243,7 @@ impl Session {
             for i in &a.inputs {
                 // Dispositivo que não abre (desconectado, em uso exclusivo) não
                 // derruba a gravação: ela sai sem ele, como no OBS.
-                match WasapiSource::start(&i.name, i.device.clone()) {
+                match DeviceSource::start(&i.name, i.device.clone()) {
                     Ok(s) => {
                         let s: Arc<dyn AudioSource> = Arc::new(s);
                         audio_sources.push(s.clone());
@@ -420,6 +436,116 @@ impl Drop for Session {
 // Vídeo
 // ---------------------------------------------------------------------------
 
+/// Fora do Windows: as fontes pela captura de tela do Aylis (`None` = fonte que ainda não
+/// existe aqui, como a webcam; o índice segue o de `sources`), o canvas na CPU e o encoder.
+#[cfg(not(windows))]
+struct VideoParts {
+    sources: Vec<Option<ScreenSource>>,
+    canvas: Canvas,
+    enc: Box<dyn VideoEncoder>,
+}
+
+#[cfg(not(windows))]
+fn open_encoder(cfg: &VideoEncoderConfig) -> Result<AvVideoEncoder, String> {
+    let err = match AvVideoEncoder::open(cfg) {
+        Ok(enc) => return Ok(enc),
+        Err(e) => e,
+    };
+    for codec in fallback_codecs(&cfg.codec) {
+        let alt = VideoEncoderConfig { codec: codec.clone(), ..cfg.clone() };
+        match AvVideoEncoder::open(&alt) {
+            Ok(enc) => {
+                log!("Captura: \"{}\" nao abriu em {}x{} ({err}); gravando com \"{codec}\".", cfg.codec, cfg.width, cfg.height);
+                return Ok(enc);
+            }
+            Err(e) => log!("Captura: \"{codec}\" tambem nao abriu: {e}"),
+        }
+    }
+    Err(err)
+}
+
+#[cfg(not(windows))]
+fn build_video(cfg: &SessionConfig) -> Result<VideoParts, String> {
+    let mut sources = Vec::new();
+    for s in &cfg.sources {
+        let src = match &s.target {
+            VideoTarget::Desktop { x, y, w, h } => Some(ScreenSource::desktop(&s.name, *x, *y, *w, *h, cfg.fps)),
+            VideoTarget::Window { hwnd, .. } => Some(ScreenSource::window(&s.name, *hwnd as u64, cfg.fps)),
+            VideoTarget::Webcam(_) | VideoTarget::Monitor(_) => {
+                log!("Captura: a fonte \"{}\" ainda nao grava fora do Windows; fica preta.", s.name);
+                None
+            }
+        };
+        sources.push(src.transpose().map_err(|e| format!("fonte \"{}\": {e}", s.name))?);
+    }
+    let enc = open_encoder(&cfg.encoder)?;
+    Ok(VideoParts { sources, canvas: Canvas::new(cfg.width, cfg.height), enc: Box::new(enc) })
+}
+
+#[cfg(not(windows))]
+fn video_thread(cfg: SessionConfig, placements: Placements, _motion_area: MotionArea, ctl: Arc<Control>, stats: Arc<Stats>, ready: Sender<Result<StreamInfo, String>>, go: Receiver<Option<Go>>) {
+    match build_video(&cfg).and_then(|p| p.enc.stream_info().map(|i| (p, i))) {
+        Err(e) => {
+            log!("Captura: video nao montou: {e}");
+            let _ = ready.send(Err(e));
+        }
+        Ok((mut p, info)) => {
+            let _ = ready.send(Ok(info));
+            if let Ok(Some(g)) = go.recv() {
+                run_video(&cfg, &mut p, g, &placements, &ctl, &stats);
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn run_video(cfg: &SessionConfig, p: &mut VideoParts, go: Go, placements: &Placements, ctl: &Control, stats: &Stats) {
+    let mut grid = FrameGrid::starting_at(cfg.fps, go.start_ns);
+    let mut packets = Vec::new();
+    while !ctl.stop.load(Ordering::SeqCst) {
+        let tick = grid.wait();
+        let t0 = now_ns();
+        let key = ctl.force_key.swap(false, Ordering::SeqCst);
+        p.canvas.clear();
+        let place = placements.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        for (i, src) in p.sources.iter_mut().enumerate() {
+            let Some(src) = src else { continue };
+            src.poll();
+            if let Some((pixels, w, h)) = src.image() {
+                let (crop, dest) = place.get(i).copied().unwrap_or((None, None));
+                let crop = crop.unwrap_or(Rect { x: 0.0, y: 0.0, w: w as f32, h: h as f32 });
+                let dest = dest.unwrap_or_else(|| fit_inside(crop.w as u32, crop.h as u32, cfg.width, cfg.height));
+                p.canvas.draw(pixels, w, h, crop, dest);
+            }
+        }
+        let te = now_ns();
+        stats.worst_draw_us.fetch_max((te - t0) / 1000, Ordering::Relaxed);
+        if let Err(e) = p.enc.encode(&p.canvas, tick.index as i64, key, &mut packets) {
+            ctl.fail(e);
+            break;
+        }
+        stats.worst_encode_us.fetch_max((now_ns() - te) / 1000, Ordering::Relaxed);
+        for pk in packets.drain(..) {
+            let _ = go.tx.send(Msg::Pkt(0, pk));
+        }
+        stats.frames.fetch_add(1, Ordering::Relaxed);
+        stats.lagged.store(grid.lagged, Ordering::Relaxed);
+        stats.busy_us.fetch_add((now_ns() - t0) / 1000, Ordering::Relaxed);
+    }
+    p.enc.flush(&mut packets);
+    for pk in packets.drain(..) {
+        let _ = go.tx.send(Msg::Pkt(0, pk));
+    }
+    log!(
+        "Captura: video encerrado — {} quadros, {} atrasados; pior quadro: composicao {} ms, encoder {} ms.",
+        stats.frames.load(Ordering::Relaxed),
+        grid.lagged,
+        stats.worst_draw_us.load(Ordering::Relaxed) / 1000,
+        stats.worst_encode_us.load(Ordering::Relaxed) / 1000
+    );
+}
+
+#[cfg(windows)]
 struct VideoParts {
     dev: Device,
     sources: Vec<Box<dyn VideoSource>>,
@@ -432,6 +558,7 @@ struct VideoParts {
 /// Abre o encoder escolhido; se ele recusar, os outros na ordem de [`fallback_codecs`]. O da
 /// placa pode recusar um tamanho que o teste de 1280x720 não pega: o AV1 da NVENC não abriu
 /// numa área de 864x64 (`avcodec_open2: -22`) e a gravação nem começava.
+#[cfg(windows)]
 fn open_encoder(dev: &Device, cfg: &VideoEncoderConfig) -> Result<AvVideoEncoder, String> {
     let err = match AvVideoEncoder::open(dev, cfg) {
         Ok(enc) => return Ok(enc),
@@ -468,6 +595,7 @@ fn fallback_codecs(codec: &str) -> Vec<String> {
     out
 }
 
+#[cfg(windows)]
 fn build_video(cfg: &SessionConfig) -> Result<VideoParts, String> {
     let dev = Device::create()?;
     let mut sources: Vec<Box<dyn VideoSource>> = Vec::new();
@@ -489,6 +617,7 @@ fn build_video(cfg: &SessionConfig) -> Result<VideoParts, String> {
     Ok(VideoParts { dev, sources, comp, conv, enc: Box::new(enc), motion })
 }
 
+#[cfg(windows)]
 fn video_thread(cfg: SessionConfig, placements: Placements, motion_area: MotionArea, ctl: Arc<Control>, stats: Arc<Stats>, ready: Sender<Result<StreamInfo, String>>, go: Receiver<Option<Go>>) {
     // WGC precisa de apartamento WinRT; o pool é free-threaded, então MTA serve.
     let ro = unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.is_ok();
@@ -511,6 +640,7 @@ fn video_thread(cfg: SessionConfig, placements: Placements, motion_area: MotionA
 }
 
 /// Cursor na área de trabalho, se visível.
+#[cfg(windows)]
 fn cursor_pos() -> Option<(i32, i32)> {
     use windows::Win32::UI::WindowsAndMessaging::{GetCursorInfo, CURSORINFO, CURSOR_SHOWING};
     let mut ci = CURSORINFO { cbSize: std::mem::size_of::<CURSORINFO>() as u32, ..Default::default() };
@@ -520,6 +650,7 @@ fn cursor_pos() -> Option<(i32, i32)> {
 
 /// Caixa do cursor no canvas: a seta e o I-beam cabem em 64 px (escala 200%)
 /// a partir do ponto quente, que fica perto do canto de cima à esquerda.
+#[cfg(windows)]
 fn cursor_mask(pos: (i32, i32), area: (i32, i32, i32, i32), cw: u32, ch: u32) -> Option<Mask> {
     let (ax, ay, aw, ah) = area;
     if aw <= 0 || ah <= 0 {
@@ -529,6 +660,7 @@ fn cursor_mask(pos: (i32, i32), area: (i32, i32, i32, i32), cw: u32, ch: u32) ->
     Some(Mask { x: (pos.0 - 16 - ax) as f32 * kx, y: (pos.1 - 16 - ay) as f32 * ky, w: 80.0 * kx, h: 80.0 * ky })
 }
 
+#[cfg(windows)]
 fn run_video(cfg: &SessionConfig, p: &mut VideoParts, go: Go, placements: &Placements, motion_area: &MotionArea, ctl: &Control, stats: &Stats) {
     let _mmcss = MmcssThread::join("Capture");
     let mut grid = FrameGrid::starting_at(cfg.fps, go.start_ns);

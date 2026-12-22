@@ -1,8 +1,9 @@
 //! Thread de áudio do player: decodifica TODAS as faixas do arquivo (a mistura
 //! e as isoladas), soma cada uma com o volume dela, mantém o tom em outras
 //! velocidades (`TimeStretch`, o WSOLA da exportação) e toca no
-//! dispositivo padrão pelo WASAPI. É o relógio do player: o instante que o
-//! dispositivo já consumiu é o "agora" da reprodução.
+//! dispositivo padrão (pelo WASAPI no Windows; nos outros sistemas, pela saída de áudio do
+//! Aylis). É o relógio do player: o instante que o dispositivo já consumiu é o "agora" da
+//! reprodução.
 //!
 //! A versão web precisava de um `<audio>` por faixa isolada sincronizado ao
 //! vídeo (com correção de deriva e o limite de 6 conexões do Chromium); aqui as
@@ -18,9 +19,11 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::Arc;
 use std::time::Duration;
 
+#[cfg(windows)]
 use windows::Win32::Media::Audio::{
     eConsole, eRender, IAudioClient, IAudioRenderClient, IMMDeviceEnumerator, MMDeviceEnumerator, AUDCLNT_SHAREMODE_SHARED, WAVEFORMATEX,
 };
+#[cfg(windows)]
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED};
 
 use super::{ACmd, Shared, AUDIO_MAX_RATE};
@@ -30,7 +33,9 @@ use crate::time_stretch::TimeStretch;
 
 /// `AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY`:
 /// o Windows converte da taxa do arquivo pra do dispositivo.
+#[cfg(windows)]
 const AUTOCONVERT: u32 = 0x8000_0000 | 0x0800_0000;
+#[cfg(windows)]
 const WAVE_FORMAT_IEEE_FLOAT: u16 = 3;
 const AV_SAMPLE_FMT_S16: i32 = 1;
 const AV_SAMPLE_FMT_FLT: i32 = 3;
@@ -40,6 +45,7 @@ const BLOCK: usize = 1024;
 /// Quanto fica pronto à frente do dispositivo.
 const RING_TARGET_SEC: f64 = 0.15;
 /// Buffer do dispositivo (100 ms em unidades de 100 ns).
+#[cfg(windows)]
 const DEVICE_BUFFER_HNS: i64 = 1_000_000;
 
 struct Track {
@@ -76,6 +82,7 @@ struct Mark {
     rate: f64,
 }
 
+#[cfg(windows)]
 struct Device {
     client: IAudioClient,
     render: IAudioRenderClient,
@@ -83,6 +90,7 @@ struct Device {
     started: bool,
 }
 
+#[cfg(windows)]
 impl Device {
     fn open(rate: u32) -> Result<Self, String> {
         unsafe {
@@ -137,6 +145,103 @@ impl Device {
 
     fn padding(&self) -> Result<u32, String> {
         unsafe { self.client.GetCurrentPadding() }.map_err(|e| format!("GetCurrentPadding: {e}"))
+    }
+
+    /// Escreve até `n` quadros estéreo: `fill` preenche o pedaço do dispositivo e diz quantos
+    /// preencheu. Devolve quantos foram escritos.
+    fn write(&mut self, n: usize, fill: impl FnOnce(&mut [f32]) -> usize) -> usize {
+        let Ok(data) = (unsafe { self.render.GetBuffer(n as u32) }) else { return 0 };
+        if data.is_null() {
+            return 0;
+        }
+        let out = unsafe { std::slice::from_raw_parts_mut(data as *mut f32, n * 2) };
+        let k = fill(out).min(n);
+        unsafe {
+            let _ = self.render.ReleaseBuffer(k as u32, 0);
+        }
+        k
+    }
+}
+
+/// Fora do Windows: a saída padrão pelo Aylis (o `Sink` do aylis-media: o cpal, pelo PulseAudio
+/// ou pelo PipeWire). O sistema não converte a taxa: o som do arquivo (estéreo, na taxa dele)
+/// é levado à taxa e aos canais da saída aqui, por interpolação linear.
+#[cfg(not(windows))]
+struct Device {
+    sink: aylis::media::output::Sink,
+    /// A taxa do som que chega (a do arquivo).
+    in_rate: u32,
+    /// Quanto cabe à frente do dispositivo, em quadros da taxa do arquivo (100 ms).
+    buf_frames: u32,
+    /// A posição da conversão entre `prev` e o próximo quadro (0 a 1) e o último quadro lido.
+    frac: f64,
+    prev: [f32; 2],
+    scratch: Vec<f32>,
+}
+
+#[cfg(not(windows))]
+impl Device {
+    fn open(rate: u32) -> Result<Self, String> {
+        let sink = aylis::media::output::Sink::open("")?;
+        Ok(Self { sink, in_rate: rate.max(1), buf_frames: rate / 10, frac: 0.0, prev: [0.0; 2], scratch: Vec::new() })
+    }
+
+    fn start(&mut self) {
+        self.sink.queue.playing.store(true, Ordering::Relaxed);
+    }
+
+    fn stop(&mut self) {
+        self.sink.queue.playing.store(false, Ordering::Relaxed);
+    }
+
+    /// Descarta o que estava na fila da saída (seek).
+    fn reset(&mut self) {
+        self.sink.queue.reset(0.0);
+        self.frac = 0.0;
+        self.prev = [0.0; 2];
+    }
+
+    /// O que ainda não saiu no alto-falante (a fila e a latência da saída), em quadros da taxa
+    /// do arquivo.
+    fn padding(&self) -> Result<u32, String> {
+        let q = &self.sink.queue;
+        let ahead = q.queued_frames() as f64 / q.rate.max(1) as f64 + q.latency_seconds();
+        Ok((ahead * self.in_rate as f64) as u32)
+    }
+
+    fn write(&mut self, n: usize, fill: impl FnOnce(&mut [f32]) -> usize) -> usize {
+        let mut buf = std::mem::take(&mut self.scratch);
+        buf.clear();
+        buf.resize(n * 2, 0.0);
+        let k = fill(&mut buf).min(n);
+        let q = &self.sink.queue;
+        let channels = q.channels.max(1) as usize;
+        let step = self.in_rate as f64 / q.rate.max(1) as f64;
+        if let Ok(mut out) = q.queue.lock() {
+            // Cada quadro de saída fica entre `prev` e o quadro `i` da entrada.
+            for i in 0..k {
+                let cur = [buf[i * 2], buf[i * 2 + 1]];
+                while self.frac < 1.0 {
+                    let t = self.frac as f32;
+                    let l = self.prev[0] + (cur[0] - self.prev[0]) * t;
+                    let r = self.prev[1] + (cur[1] - self.prev[1]) * t;
+                    match channels {
+                        1 => out.push_back((l + r) * 0.5),
+                        _ => {
+                            out.push_back(l);
+                            out.push_back(r);
+                            // Mais de dois canais: os outros em silêncio.
+                            out.extend(std::iter::repeat_n(0.0, channels - 2));
+                        }
+                    }
+                    self.frac += step;
+                }
+                self.frac -= 1.0;
+                self.prev = cur;
+            }
+        }
+        self.scratch = buf;
+        k
     }
 }
 
@@ -412,6 +517,12 @@ impl Engine {
     }
 }
 
+#[cfg(not(windows))]
+pub(super) fn run(path: &str, rx: Receiver<ACmd>, shared: Arc<Shared>, has_audio: Arc<AtomicBool>) {
+    run_inner(path, rx, &shared, &has_audio);
+}
+
+#[cfg(windows)]
 pub(super) fn run(path: &str, rx: Receiver<ACmd>, shared: Arc<Shared>, has_audio: Arc<AtomicBool>) {
     let com = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
     run_inner(path, rx, &shared, &has_audio);
@@ -529,12 +640,7 @@ fn run_inner(path: &str, rx: Receiver<ACmd>, shared: &Shared, has_audio: &Atomic
         let space = dev.buf_frames.saturating_sub(pad) as usize;
         let n = space.min(eng.ring_frames);
         if n > 0 {
-            let mut data: *mut u8 = std::ptr::null_mut();
-            if let Ok(p) = unsafe { dev.render.GetBuffer(n as u32) } {
-                data = p;
-            }
-            if !data.is_null() {
-                let out = unsafe { std::slice::from_raw_parts_mut(data as *mut f32, n * 2) };
+            let k = dev.write(n, |out| {
                 let mut k = 0usize;
                 while k < n {
                     let Some(ch) = eng.ring.front_mut() else { break };
@@ -551,12 +657,10 @@ fn run_inner(path: &str, rx: Receiver<ACmd>, shared: &Shared, has_audio: &Atomic
                         eng.ring.pop_front();
                     }
                 }
-                eng.ring_frames -= k;
-                unsafe {
-                    let _ = dev.render.ReleaseBuffer(k as u32, 0);
-                }
-                written += k as u64;
-            }
+                k
+            });
+            eng.ring_frames -= k;
+            written += k as u64;
         }
         // O som costuma acabar um pouco antes da imagem: informar o fim dele de novo e de
         // novo parava o relógio, e o vídeo congelava nos últimos quadros.

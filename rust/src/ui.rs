@@ -15,29 +15,54 @@
 //! `on_shutdown` (com o STA ainda vivo) → `CoUninitialize`.
 
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 
+#[cfg(windows)]
+use std::sync::atomic::AtomicIsize;
+#[cfg(windows)]
 use windows::core::{HSTRING, PCWSTR};
+#[cfg(windows)]
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
+#[cfg(windows)]
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
+#[cfg(windows)]
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+#[cfg(windows)]
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+#[cfg(windows)]
 use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
+#[cfg(windows)]
 use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+#[cfg(windows)]
 use windows::Win32::UI::Input::{RegisterRawInputDevices, RAWINPUTDEVICE, RIDEV_REMOVE};
+#[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use aylis::prelude::{ComponentId, Ui, WindowCommand};
 
 use crate::app_view::{self, with_ui};
-use crate::single_instance::{CLASS_NAME, LOCK_NAME};
-use crate::{config, log, mainthread, startup_check, tray, win};
+#[cfg(windows)]
+use crate::single_instance::CLASS_NAME;
+use crate::single_instance::LOCK_NAME;
+#[cfg(windows)]
+use crate::win;
+use crate::{config, log, mainthread, startup_check, tray};
 
 /// A janela oculta (mensagens, timers, atalhos, bandeja).
+#[cfg(windows)]
 static HOST_HWND: AtomicIsize = AtomicIsize::new(0);
 /// HWND da janela do aylis, pra perguntas de qualquer thread (visível,
 /// minimizada). 0 até a 1ª exibição.
+#[cfg(windows)]
 static VISIBLE_HWND: AtomicIsize = AtomicIsize::new(0);
+/// Fora do Windows, o estado da janela que o próprio `ui` pediu (de qualquer thread): a
+/// janela do sistema já nasceu, está à vista, está minimizada.
+#[cfg(not(windows))]
+static WINDOW_CREATED: AtomicBool = AtomicBool::new(false);
+#[cfg(not(windows))]
+static WINDOW_VISIBLE: AtomicBool = AtomicBool::new(false);
+#[cfg(not(windows))]
+static WINDOW_MINIMIZED: AtomicBool = AtomicBool::new(false);
 /// "Fechar" de verdade (menu da bandeja, instalador): o fechar da janela não
 /// esconde.
 static REAL_QUIT: AtomicBool = AtomicBool::new(false);
@@ -117,15 +142,33 @@ fn window_command(command: WindowCommand) {
     });
 }
 
+#[cfg(windows)]
 fn host_window() -> HWND {
     HWND(HOST_HWND.load(Ordering::SeqCst) as *mut _)
 }
 
 /// HWND da janela visível (o form do aylis), se ela já foi criada pelo winit
 /// (o laço começou). Antes disso, `None`.
+#[cfg(windows)]
 fn visible_hwnd() -> Option<HWND> {
     let form = app_view::main_form()?;
     aylis::platform::win::hwnd(form).map(|h| HWND(h as *mut _))
+}
+
+/// A janela do sistema já existe (o winit só a cria dentro do laço).
+fn window_created() -> bool {
+    #[cfg(windows)]
+    return visible_hwnd().is_some();
+    #[cfg(not(windows))]
+    return WINDOW_CREATED.load(Ordering::SeqCst);
+}
+
+/// O que o `ui` pediu à janela, para as perguntas de qualquer thread (fora do Windows não
+/// há HWND para perguntar ao sistema).
+#[cfg(not(windows))]
+fn note_window(visible: bool, minimized: bool) {
+    WINDOW_VISIBLE.store(visible, Ordering::SeqCst);
+    WINDOW_MINIMIZED.store(minimized, Ordering::SeqCst);
 }
 
 // ---------------------------------------------------------------------------
@@ -156,7 +199,10 @@ pub fn shell_open(url: &str) {
 /// Pelo `explorer.exe /select,`: com o NoOBS como administrador, o Explorer abre na sessão
 /// do usuário mesmo assim (ele entrega a janela à instância que já está rodando).
 pub fn reveal_in_explorer(path: &str) {
+    #[cfg(windows)]
     let path = path.replace('/', "\\");
+    #[cfg(not(windows))]
+    let path = path.to_owned();
     if !std::path::Path::new(&path).is_file() {
         crate::log!("Explorer: {path} nao existe mais.");
         return;
@@ -167,6 +213,7 @@ pub fn reveal_in_explorer(path: &str) {
         crate::testkit::record_effect(format!("reveal:{path}"));
         return;
     }
+    #[cfg(windows)]
     #[allow(unreachable_code)]
     {
         use std::os::windows::process::CommandExt;
@@ -174,6 +221,16 @@ pub fn reveal_in_explorer(path: &str) {
         if let Err(e) = std::process::Command::new("explorer.exe").raw_arg(format!("/select,\"{path}\"")).spawn() {
             crate::log!("Explorer: nao abriu ({e}).");
         }
+    }
+    // Fora do Windows, o "mostrar na pasta" do Aylis (o `FileManager1`; sem ele, a pasta).
+    #[cfg(not(windows))]
+    #[allow(unreachable_code)]
+    {
+        with_ui(move |ui| {
+            if let Err(e) = aylis::prelude::AppLink::reveal(ui, &path) {
+                crate::log!("Mostrar na pasta: {e}");
+            }
+        });
     }
 }
 
@@ -184,6 +241,7 @@ pub fn reveal_in_explorer(path: &str) {
 /// Ferramenta de Captura e o print do NoOBS não saía. O Aylis não usa os eventos de teclado
 /// raw (o teclado chega pelas mensagens da janela); o do mouse fica. Main thread, depois de
 /// a janela existir.
+#[cfg(windows)]
 fn release_raw_keyboard() {
     let device = RAWINPUTDEVICE { usUsagePage: 0x01, usUsage: 0x06, dwFlags: RIDEV_REMOVE, hwndTarget: HWND::default() };
     let ok = unsafe { RegisterRawInputDevices(&[device], std::mem::size_of::<RAWINPUTDEVICE>() as u32) };
@@ -195,7 +253,7 @@ fn release_raw_keyboard() {
 /// Só com a feature `app-tests` (executável de teste, fora do app): uma janela
 /// ESCONDIDA, criada pelo teste, faz o papel da oculta — os `set_timer` do
 /// Bridge disparam nela e as workers acordam a fila da main.
-#[cfg(feature = "app-tests")]
+#[cfg(all(windows, feature = "app-tests"))]
 pub fn attach_headless_window(hwnd: HWND) {
     HOST_HWND.store(hwnd.0 as isize, Ordering::SeqCst);
     mainthread::set_wake_window(hwnd);
@@ -211,6 +269,7 @@ pub fn dispatch_timer(id: usize) {
 
 /// `SetTimer` na janela oculta (`WM_TIMER` → hook `on_timer`). Mesmo id
 /// reaproveitado substitui o timer anterior — por isso os ids são únicos.
+#[cfg(windows)]
 pub fn set_timer(id: usize, interval_ms: u32) {
     let hwnd = host_window();
     if !hwnd.0.is_null() {
@@ -220,6 +279,7 @@ pub fn set_timer(id: usize, interval_ms: u32) {
     }
 }
 
+#[cfg(windows)]
 pub fn kill_timer(id: usize) {
     let hwnd = host_window();
     if !hwnd.0.is_null() {
@@ -227,6 +287,64 @@ pub fn kill_timer(id: usize) {
             let _ = KillTimer(Some(hwnd), id);
         }
     }
+}
+
+// Fora do Windows, os timers do bridge são `set_timeout` do Aylis que se reagendam (como o
+// `SetTimer`: repetem até o `kill_timer`, e o mesmo id substitui o anterior). Cada id guarda
+// a geração de agora: um disparo de geração velha (timer trocado ou morto) não faz nada.
+#[cfg(not(windows))]
+thread_local! {
+    static TIMERS: RefCell<std::collections::HashMap<usize, (u64, u64)>> = RefCell::new(std::collections::HashMap::new());
+    static TIMER_GEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(not(windows))]
+pub fn set_timer(id: usize, interval_ms: u32) {
+    let generation = TIMER_GEN.with(|g| {
+        g.set(g.get() + 1);
+        g.get()
+    });
+    let ms = u64::from(interval_ms.max(1));
+    with_ui(move |ui| {
+        if let Some((_, old)) = TIMERS.with(|t| t.borrow_mut().insert(id, (generation, 0))) {
+            if old != 0 {
+                ui.clear_timeout(old);
+            }
+        }
+        schedule_timer(ui, id, generation, ms);
+    });
+}
+
+#[cfg(not(windows))]
+fn schedule_timer(ui: &mut Ui, id: usize, generation: u64, ms: u64) {
+    let handle = ui.set_timeout(ms, move |ui| {
+        if TIMERS.with(|t| t.borrow().get(&id).map(|e| e.0)) != Some(generation) {
+            return;
+        }
+        // O próximo antes do disparo: o handler pode matar ou trocar este timer.
+        schedule_timer(ui, id, generation, ms);
+        if let Some(f) = hooks(|h| h.on_timer) {
+            f(id);
+        }
+    });
+    TIMERS.with(|t| {
+        if let Some(e) = t.borrow_mut().get_mut(&id) {
+            if e.0 == generation {
+                e.1 = handle;
+            }
+        }
+    });
+}
+
+#[cfg(not(windows))]
+pub fn kill_timer(id: usize) {
+    with_ui(move |ui| {
+        if let Some((_, handle)) = TIMERS.with(|t| t.borrow_mut().remove(&id)) {
+            if handle != 0 {
+                ui.clear_timeout(handle);
+            }
+        }
+    });
 }
 
 /// Título configurável (`windowTitle`); vazio vira `NoOBS`. Usado na janela e
@@ -252,14 +370,26 @@ pub fn apply_window_title() {
 /// Janela visível, minimizada ou não. MINIMIZADA conta como visível (o botão
 /// está na taskbar) — ao contrário de [`is_window_shown`]. De qualquer thread:
 /// lê o HWND (a thread das prévias pergunta), não o estado do aylis.
+#[cfg(windows)]
 pub fn is_window_visible() -> bool {
     let h = VISIBLE_HWND.load(Ordering::SeqCst);
     h != 0 && unsafe { IsWindowVisible(HWND(h as *mut _)).as_bool() }
 }
 
+#[cfg(windows)]
 pub fn is_window_shown() -> bool {
     let h = VISIBLE_HWND.load(Ordering::SeqCst);
     h != 0 && unsafe { IsWindowVisible(HWND(h as *mut _)).as_bool() && !IsIconic(HWND(h as *mut _)).as_bool() }
+}
+
+#[cfg(not(windows))]
+pub fn is_window_visible() -> bool {
+    WINDOW_CREATED.load(Ordering::SeqCst) && WINDOW_VISIBLE.load(Ordering::SeqCst)
+}
+
+#[cfg(not(windows))]
+pub fn is_window_shown() -> bool {
+    is_window_visible() && !WINDOW_MINIMIZED.load(Ordering::SeqCst)
 }
 
 /// Esconde a janela pra bandeja (instala o ícone se faltar).
@@ -283,6 +413,8 @@ pub fn hide_to_tray() {
             ui.window_command(form, WindowCommand::Hide);
         }
     });
+    #[cfg(not(windows))]
+    note_window(false, false);
     if let Some(f) = hooks(|h| h.on_window_hidden) {
         f();
     }
@@ -291,6 +423,7 @@ pub fn hide_to_tray() {
 /// Devolve ao Windows as páginas do processo que não estão em uso (o working set encolhe;
 /// o que for tocado de novo volta sozinho).
 pub fn trim_memory() {
+    #[cfg(windows)]
     unsafe {
         let _ = windows::Win32::System::Threading::SetProcessWorkingSetSize(windows::Win32::System::Threading::GetCurrentProcess(), usize::MAX, usize::MAX);
     }
@@ -322,6 +455,8 @@ pub fn minimize_to_taskbar() {
             ui.window_command(form, WindowCommand::Minimize);
         }
     });
+    #[cfg(not(windows))]
+    note_window(true, true);
 }
 
 /// Ícone na bandeja SEM esconder a janela (ativar `closeToTray`).
@@ -350,6 +485,18 @@ pub fn restore_from_tray() {
 /// A janela do sistema nasceu (`on_window_created` do frmMain): a exibição que esperava
 /// por ela termina aqui; sem nenhuma, só o ícone.
 pub fn on_window_created(ui: &mut Ui) {
+    #[cfg(not(windows))]
+    WINDOW_CREATED.store(true, Ordering::SeqCst);
+    // Fora do Windows a lista dos monitores é a do Aylis, copiada para as workers.
+    #[cfg(not(windows))]
+    {
+        crate::win_preview::update(ui.monitors());
+        // A primeira lista dos aparelhos saiu antes dela: refaz com os monitores.
+        crate::bridge::on_display_change();
+    }
+    // O que foi postado antes do laço começar (o `restore_from_tray` do início) fica na fila
+    // do Aylis sem acordar a tela: roda agora, com a janela já criada.
+    ui.process_posted();
     if wstate(|s| std::mem::take(&mut s.show_pending)) {
         finish_show(ui);
     } else {
@@ -366,8 +513,12 @@ pub fn on_window_created(ui: &mut Ui) {
 /// da primeira vez são os do form (centralizado).
 fn finish_show(ui: &mut Ui) {
     let Some(form) = app_view::main_form() else { return };
-    if visible_hwnd().is_none() {
+    if !window_created() {
         wstate(|s| s.show_pending = true);
+        // No Wayland a janela escondida não existe até o `Show` (o Aylis a cria nele): sem
+        // pedir, o `on_window_created` que termina a exibição nunca vinha.
+        #[cfg(not(windows))]
+        ui.window_command(form, WindowCommand::Show);
         return;
     }
     on_visible_hwnd();
@@ -378,12 +529,16 @@ fn finish_show(ui: &mut Ui) {
     // /autostart sem bandeja: minimizado na taskbar, sem roubar o foco.
     if wstate(|s| std::mem::take(&mut s.start_minimized)) {
         ui.window_command(form, WindowCommand::Minimize);
+        #[cfg(not(windows))]
+        note_window(true, true);
         return;
     }
     ui.window_command(form, WindowCommand::Show);
     if wstate(|s| s.was_maximized) {
         ui.window_command(form, WindowCommand::Maximize);
     }
+    #[cfg(not(windows))]
+    note_window(true, false);
 }
 
 /// Anti-roubo de foco: clicando numa notificação, o processo em primeiro plano
@@ -392,6 +547,7 @@ fn finish_show(ui: &mut Ui) {
 /// plano por um instante libera. O mesmo na seleção do print: a Print Screen é engolida pelo
 /// hook, o NoOBS não recebeu a última tecla e o Windows recusa (sem o foco, o Esc ia para o
 /// app de trás).
+#[cfg(windows)]
 pub fn bring_to_front(hwnd: HWND) {
     unsafe {
         let fg = GetForegroundWindow();
@@ -414,6 +570,10 @@ pub fn bring_to_front(hwnd: HWND) {
 
 /// O HWND do aylis só existe depois que o laço começa: o ícone do exe entra aqui (a
 /// barra de título escura vem do Aylis, pelo `dark` do tema).
+#[cfg(not(windows))]
+fn on_visible_hwnd() {}
+
+#[cfg(windows)]
 fn on_visible_hwnd() {
     let Some(hwnd) = visible_hwnd() else { return };
     VISIBLE_HWND.store(hwnd.0 as isize, Ordering::SeqCst);
@@ -488,6 +648,7 @@ fn on_tray_command(id: i32) {
 // Janela oculta
 // ---------------------------------------------------------------------------
 
+#[cfg(windows)]
 extern "system" fn host_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
         mainthread::WM_APP_WAKE => {
@@ -511,6 +672,7 @@ extern "system" fn host_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARA
     }
 }
 
+#[cfg(windows)]
 fn create_host_window(hinst: HINSTANCE) -> Option<HWND> {
     unsafe {
         let class_name = HSTRING::from(CLASS_NAME);
@@ -552,7 +714,7 @@ pub fn run() {
             let _ = std::env::set_current_dir(dir);
         }
     }
-    let cmd = win::cmdline_lower();
+    let cmd = crate::win::cmdline_lower();
     log!("OBSUI.Run: cmdline=\"{cmd}\"");
     let autostart = cmd.contains("/autostart") || cmd.contains("/tray");
     let close_to_tray = config::get_config_bool("closeToTray", true);
@@ -580,13 +742,16 @@ pub fn run() {
     // `WM_ENDSESSION`, mesmo com a tela ocupada num laço modal.
     aylis::platform::set_session_end_hook(crate::bridge::finish_recording_on_session_end);
 
-    unsafe {
-        if !startup_check::enforce_runtime() {
-            return;
-        }
-        crate::assets::remove_old_ui_folders();
-        crate::autostart::repair();
+    if !startup_check::enforce_runtime() {
+        return;
+    }
+    crate::assets::remove_old_ui_folders();
+    crate::autostart::repair();
+    #[cfg(not(windows))]
+    tray::set_callbacks(tray::Callbacks { on_command: Some(on_tray_command), ..Default::default() });
 
+    #[cfg(windows)]
+    unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok();
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 
@@ -604,18 +769,29 @@ pub fn run() {
         Ok(app) => app,
         Err(e) => {
             log!("UI: falha ao abrir o projeto aylis: {e}");
-            unsafe { CoUninitialize() };
+            #[cfg(windows)]
+            unsafe {
+                CoUninitialize()
+            };
             return;
         }
     };
     let form: ComponentId = app.main_form;
+    // Fora do Windows, a fila das workers acorda a tela pelo `Poster` do Aylis.
+    #[cfg(not(windows))]
+    mainthread::set_wake_poster(app.ui.poster());
     #[cfg(feature = "dev")]
     crate::tour::start(&mut app.ui);
     crate::generated::Form { id: form }.set_caption(&mut app.ui, window_title());
     // Nasce escondida: o 1º `restore_from_tray` põe no lugar (posição,
     // maximizada, minimizada) e só então mostra; no /autostart com bandeja ela
     // fica escondida.
-    app.ui.set_start_hidden(form, true);
+    // Fora do Windows só na bandeja: no Wayland o form escondido nem ganha janela (o Aylis a
+    // cria no `Show`), então o `on_window_created` não chegava e o `restore_from_tray` postado
+    // antes do laço ficava na fila sem ninguém acordar a tela.
+    if cfg!(windows) || start_in_tray {
+        app.ui.set_start_hidden(form, true);
+    }
     wstate(|s| {
         s.never_shown = true;
         // Convenção: depois de um início escondido, a janela volta maximizada.
@@ -654,6 +830,7 @@ pub fn run() {
         f();
     }
     release_thread_com();
+    #[cfg(windows)]
     unsafe {
         let host = host_window();
         if !host.0.is_null() {

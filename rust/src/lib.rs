@@ -49,9 +49,44 @@ mod ffi;
 #[doc(hidden)]
 pub mod ffi;
 
-/// Motor de captura. Público: o executável de teste
-/// `tests/captura.rs` o usa direto.
+/// Motor de captura (D3D11 + WGC + WASAPI; fora do Windows, a captura do Aylis e a CPU).
+/// Público: o executável de teste `tests/captura.rs` o usa direto.
 pub mod capture;
+
+/// Os módulos que só existem no Windows: fora dele, a versão de `src/linux/` com a mesma
+/// interface (o que ainda não tem equivalente lá não faz nada e diz isso no log).
+macro_rules! modulos_windows {
+    ($($m:ident => $outro:literal),* $(,)?) => {
+        $(
+            #[cfg(all(windows, not(feature = "app-tests")))]
+            mod $m;
+            #[cfg(all(windows, feature = "app-tests"))]
+            #[doc(hidden)]
+            pub mod $m;
+            #[cfg(not(windows))]
+            #[path = $outro]
+            mod $m;
+        )*
+    };
+}
+
+modulos_windows! {
+    area_frame => "linux/area_frame.rs",
+    area_select => "linux/area_select.rs",
+    audio_watch => "linux/audio_watch.rs",
+    crash => "linux/crash.rs",
+    gpu_usage => "linux/gpu_usage.rs",
+    mic_watch => "linux/mic_watch.rs",
+    proc_watch => "linux/proc_watch.rs",
+    rec_indicator => "linux/rec_indicator.rs",
+    record_watch => "linux/record_watch.rs",
+    win_audio_meter => "linux/win_audio_meter.rs",
+    win_http => "linux/win_http.rs",
+    win_preview => "linux/win_preview.rs",
+    win_webcam => "linux/win_webcam.rs",
+    win_windows => "linux/win_windows.rs",
+    window_watch => "linux/window_watch.rs",
+}
 
 /// O que a IDE do aylis gera (não edite): as structs dos forms, o acesso tipado e o
 /// registro; os arquivos dos forms ficam em `src/forms/`.
@@ -59,7 +94,6 @@ pub mod capture;
 pub mod generated;
 
 modulos! {
-    crash,
     app_export,
     app_library,
     app_main,
@@ -71,9 +105,7 @@ modulos! {
     sounds,
     view,
     assets,
-    native_engine,
     audio_tracks,
-    audio_watch,
     autostart,
     bridge,
     config,
@@ -84,7 +116,6 @@ modulos! {
     file_meta,
     ffmpeg_export,
     ffmpeg_ops,
-    gpu_usage,
     hotkey,
     hotkeys,
     lang,
@@ -92,13 +123,10 @@ modulos! {
     local_asr,
     ocr,
     mainthread,
-    mic_watch,
+    native_engine,
     playback,
     player,
     probe,
-    proc_watch,
-    rec_indicator,
-    record_watch,
     scene,
     single_instance,
     startup_check,
@@ -111,21 +139,13 @@ modulos! {
     ui,
     version,
     win,
-    win_audio_meter,
-    win_http,
     win_proc,
-    win_preview,
-    win_webcam,
-    win_windows,
-    area_select,
-    area_frame,
     screenshot,
     annotate,
     pointer,
     snap_windows,
     print_edit,
     print_editor,
-    window_watch,
 }
 
 // O passeio pelas telas (NOOBS_TOUR), para comparar com a versão anterior.

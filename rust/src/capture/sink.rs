@@ -40,7 +40,9 @@ impl MkvSink {
         if rc < 0 || oc.is_null() {
             return Err(format!("avformat_alloc_output_context2: {}", av_err_str(rc)));
         }
-        let mut sink = Self { oc, in_tb: Vec::new(), finished: false, path: path.to_owned(), packets: 0 };
+        // `finished` até o cabeçalho sair: um erro no meio solta o contexto sem o
+        // `av_write_trailer`, que sem cabeçalho chamava um ponteiro nulo do muxer.
+        let mut sink = Self { oc, in_tb: Vec::new(), finished: true, path: path.to_owned(), packets: 0 };
         for s in streams {
             let st = unsafe { (a.format.avformat_new_stream)(oc, std::ptr::null()) };
             if st.is_null() {
@@ -69,9 +71,11 @@ impl MkvSink {
             set_pb(oc, pb);
             let rc = (a.format.avformat_write_header)(oc, std::ptr::null_mut());
             if rc < 0 {
+                sink.close_io();
                 return Err(format!("avformat_write_header: {}", av_err_str(rc)));
             }
         }
+        sink.finished = false;
         Ok(sink)
     }
 

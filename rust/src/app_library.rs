@@ -842,10 +842,11 @@ fn can_drop(target: &str) -> bool {
         !st.drag.is_empty()
             && st.drag.iter().all(|s| {
                 let s = s.to_lowercase();
-                if s == t || t.starts_with(&format!("{s}\\")) {
+                let sep = std::path::MAIN_SEPARATOR;
+                if s == t || t.starts_with(&format!("{s}{sep}")) {
                     return false;
                 }
-                !matches!(s.rfind('\\'), Some(cut) if cut > 0 && s[..cut] == t)
+                !matches!(s.rfind(sep), Some(cut) if cut > 0 && s[..cut] == t)
             })
     })
 }

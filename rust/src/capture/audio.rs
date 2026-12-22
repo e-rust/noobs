@@ -17,27 +17,11 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use windows::core::{implement, Interface, Ref, PCWSTR};
-use windows::Win32::Foundation::{CloseHandle, HANDLE};
-use windows::Win32::Media::Audio::{
-    eCapture, eConsole, eRender, ActivateAudioInterfaceAsync, IActivateAudioInterfaceAsyncOperation, IActivateAudioInterfaceCompletionHandler,
-    IActivateAudioInterfaceCompletionHandler_Impl, IAudioCaptureClient, IAudioClient, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator,
-    AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY, AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_EVENTCALLBACK, AUDCLNT_STREAMFLAGS_LOOPBACK, AUDIOCLIENT_ACTIVATION_PARAMS,
-    AUDIOCLIENT_ACTIVATION_PARAMS_0, AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK, AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS,
-    PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE, VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, WAVEFORMATEX,
-};
-use windows::Win32::System::Com::StructuredStorage::{PROPVARIANT, PROPVARIANT_0, PROPVARIANT_0_0, PROPVARIANT_0_0_0};
-use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, BLOB, CLSCTX_ALL, COINIT_MULTITHREADED};
-use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
-use windows::Win32::System::Variant::VT_BLOB;
-
-use crate::log;
+#[cfg(windows)]
+pub use wasapi::WasapiSource;
 
 pub const SAMPLE_RATE: u32 = 48_000;
 pub const CHANNELS: usize = 2;
-/// `AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY`.
-const AUTOCONVERT: u32 = 0x8000_0000 | 0x0800_0000;
-const WAVE_FORMAT_IEEE_FLOAT: u16 = 3;
 /// Quanto o anel guarda (o mixer anda ~150 ms atrás do relógio).
 const RING_SEC: u64 = 3;
 /// Desvio entre o instante do pacote e o esperado pela contagem de amostras
@@ -179,6 +163,31 @@ struct Shared {
     gap_frames: AtomicU64,
     discontinuities: AtomicU64,
 }
+
+/// A captura pelo WASAPI (só no Windows).
+#[cfg(windows)]
+mod wasapi {
+use super::*;
+
+use windows::core::{implement, Interface, Ref, PCWSTR};
+use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use windows::Win32::Media::Audio::{
+    eCapture, eConsole, eRender, ActivateAudioInterfaceAsync, IActivateAudioInterfaceAsyncOperation, IActivateAudioInterfaceCompletionHandler,
+    IActivateAudioInterfaceCompletionHandler_Impl, IAudioCaptureClient, IAudioClient, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator,
+    AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY, AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_EVENTCALLBACK, AUDCLNT_STREAMFLAGS_LOOPBACK, AUDIOCLIENT_ACTIVATION_PARAMS,
+    AUDIOCLIENT_ACTIVATION_PARAMS_0, AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK, AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS,
+    PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE, VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, WAVEFORMATEX,
+};
+use windows::Win32::System::Com::StructuredStorage::{PROPVARIANT, PROPVARIANT_0, PROPVARIANT_0_0, PROPVARIANT_0_0_0};
+use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, BLOB, CLSCTX_ALL, COINIT_MULTITHREADED};
+use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
+use windows::Win32::System::Variant::VT_BLOB;
+
+use crate::log;
+
+/// `AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY`.
+const AUTOCONVERT: u32 = 0x8000_0000 | 0x0800_0000;
+const WAVE_FORMAT_IEEE_FLOAT: u16 = 3;
 
 /// Captura WASAPI em thread própria, por consulta.
 pub struct WasapiSource {
@@ -392,7 +401,7 @@ fn capture_thread(name: &str, device: AudioDevice, sh: Arc<Shared>, ready: std::
         Ok(o) => {
             log!("Captura: audio \"{name}\" ({device:?}) aberto.");
             let _ = ready.send(Ok(()));
-            let _mmcss = super::priority::MmcssThread::join("Pro Audio");
+            let _mmcss = super::super::priority::MmcssThread::join("Pro Audio");
             let mut buf: Vec<f32> = Vec::new();
             while !sh.stop.load(Ordering::SeqCst) {
                 if let Err(e) = drain(&o, &sh, &mut buf) {
@@ -442,7 +451,7 @@ fn drain(o: &Opened, sh: &Shared, buf: &mut Vec<f32>) -> Result<(), String> {
         // a mesma régua do `clock::now_ns`.
         // Sem instante (o loopback de processo pode não dar): agora menos a
         // duração do pacote.
-        let ts = if qpc_100ns != 0 { qpc_100ns * 100 } else { super::clock::now_ns().saturating_sub(frames_to_ns(frames as u64)) };
+        let ts = if qpc_100ns != 0 { qpc_100ns * 100 } else { super::super::clock::now_ns().saturating_sub(frames_to_ns(frames as u64)) };
         // O 1º pacote depois do `Start` costuma vir marcado: não é perda.
         let first = sh.frames.fetch_add(frames as u64, Ordering::Relaxed) == 0;
         if !first && flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY.0 as u32 != 0 {
@@ -450,6 +459,95 @@ fn drain(o: &Opened, sh: &Shared, buf: &mut Vec<f32>) -> Result<(), String> {
         }
         let filled = sh.ring.lock().unwrap_or_else(|p| p.into_inner()).push(ts, buf);
         sh.gap_frames.fetch_add(filled, Ordering::Relaxed);
+    }
+}
+}
+
+/// Captura pelo Aylis (fora do Windows): microfone, o som de uma saída (loopback) ou o de um
+/// programa, já em 48 kHz estéreo e marcado no `CLOCK_MONOTONIC` — o mesmo relógio do
+/// `clock::now_ns` e dos quadros da tela.
+#[cfg(not(windows))]
+pub struct AylisSource {
+    name: String,
+    shared: Arc<Shared>,
+    thread: Option<JoinHandle<()>>,
+}
+
+#[cfg(not(windows))]
+impl AylisSource {
+    /// Abre o dispositivo e começa a capturar. Erro de abertura volta aqui.
+    pub fn start(name: &str, device: AudioDevice) -> Result<Self, String> {
+        let id = match &device {
+            AudioDevice::Input(id) => id.clone(),
+            AudioDevice::Output(id) => format!("{}{id}", aylis::media::capture::LOOPBACK_PREFIX),
+            AudioDevice::App(pid) => format!("{}{pid}", aylis::media::PROCESS_PREFIX),
+        };
+        let input = aylis::media::capture::AudioInput::open(&id)?;
+        let tap = input.tap_with_limit(Some(RING_SEC as f64));
+        let shared = Arc::new(Shared {
+            ring: Mutex::new(SampleRing::default()),
+            muted: AtomicBool::new(false),
+            stop: AtomicBool::new(false),
+            frames: AtomicU64::new(0),
+            gap_frames: AtomicU64::new(0),
+            discontinuities: AtomicU64::new(0),
+        });
+        let sh = shared.clone();
+        let thread = std::thread::Builder::new()
+            .name(format!("noobs-audio-{name}"))
+            .spawn(move || {
+                // O dispositivo fica aberto enquanto a thread lê.
+                let _input = input;
+                let mut buf = Vec::new();
+                while !sh.stop.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(5));
+                    let ts = tap.drain_timed(&mut buf);
+                    if buf.is_empty() {
+                        continue;
+                    }
+                    let frames = (buf.len() / CHANNELS) as u64;
+                    let ts = ts.unwrap_or_else(|| super::clock::now_ns().saturating_sub(frames_to_ns(frames)));
+                    let filled = sh.ring.lock().unwrap_or_else(|p| p.into_inner()).push(ts, &buf);
+                    sh.frames.fetch_add(frames, Ordering::Relaxed);
+                    sh.gap_frames.fetch_add(filled, Ordering::Relaxed);
+                }
+            })
+            .map_err(|e| format!("thread de áudio: {e}"))?;
+        Ok(Self { name: name.to_owned(), shared, thread: Some(thread) })
+    }
+}
+
+#[cfg(not(windows))]
+impl AudioSource for AylisSource {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn mix_into(&self, t0_ns: u64, out: &mut [f32]) {
+        let gain = if self.shared.muted.load(Ordering::Relaxed) { 0.0 } else { 1.0 };
+        self.shared.ring.lock().unwrap_or_else(|p| p.into_inner()).mix_into(t0_ns, out, gain);
+    }
+
+    fn set_muted(&self, muted: bool) {
+        self.shared.muted.store(muted, Ordering::Relaxed);
+    }
+
+    fn stats(&self) -> AudioStats {
+        AudioStats {
+            frames: self.shared.frames.load(Ordering::Relaxed),
+            gap_frames: self.shared.gap_frames.load(Ordering::Relaxed),
+            discontinuities: self.shared.discontinuities.load(Ordering::Relaxed),
+        }
+    }
+}
+
+#[cfg(not(windows))]
+impl Drop for AylisSource {
+    fn drop(&mut self) {
+        self.shared.stop.store(true, Ordering::SeqCst);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
     }
 }
 

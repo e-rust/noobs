@@ -19,7 +19,6 @@
 //! volta a ser checado na próxima varredura.
 
 use std::collections::VecDeque;
-use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -59,7 +58,7 @@ fn marked_intact(path: &str, sig: &str) -> bool {
 
 /// Alguém está escrevendo o arquivo? (A abertura que nega escrita aos outros falha.)
 fn being_written(path: &str) -> bool {
-    std::fs::OpenOptions::new().read(true).share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE).open(path).is_err()
+    crate::win::share_mode(std::fs::OpenOptions::new().read(true), FILE_SHARE_READ | FILE_SHARE_DELETE).open(path).is_err()
 }
 
 /// Worker. Confere `path` (só o cabeçalho) e, se for um MKV interrompido, põe na fila.

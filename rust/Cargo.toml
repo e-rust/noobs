@@ -15,12 +15,19 @@ serde_json = "1"
 libloading = "0.8"
 base64 = "0.22"
 sha1 = "0.10"
-# O `#[implement]` expande para `windows_core::...`; precisa estar na raiz.
-windows-core = "0.61"
 jpeg-encoder = "0.6"
 # Miniaturas da biblioteca (JPG do cache) decodificadas numa worker.
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+flate2 = { version = "1.1.10", default-features = false, features = ["rust_backend"] }
+sha2 = "0.10"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+# Só no Windows: a API do sistema (o motor de captura em D3D11/WGC, o áudio pelo WASAPI...).
+# O `target_os` (e não o `cfg(windows)` do bloco da IDE lá embaixo) para não repetir a tabela.
+[target.'cfg(target_os = "windows")'.dependencies]
+# O `#[implement]` expande para `windows_core::...`; precisa estar na raiz.
+windows-core = "0.61"
 windows = { version = "0.61", features = [
   "Win32_Devices_FunctionDiscovery",
   "Win32_Foundation",
@@ -87,9 +94,11 @@ windows = { version = "0.61", features = [
     "Win32_System_WinRT_Direct3D11",
     "Win32_System_WinRT_Graphics_Capture",
 ] }
-flate2 = { version = "1.1.10", default-features = false, features = ["rust_backend"] }
-sha2 = "0.10"
-zip = { version = "2", default-features = false, features = ["deflate"] }
+
+# Só no Linux: o áudio, as câmeras e a captura da tela pelo Aylis (o aylis-media: o PulseAudio
+# em Rust, o GStreamer carregado na hora). O `not(android)` para não repetir a tabela da IDE.
+[target.'cfg(all(target_os = "linux", not(target_os = "android")))'.dependencies]
+aylis = { path = "../.aylis/sdk/crates/aylis", default-features = false, features = ["media"] }
 
 [features]
 # Torna os módulos públicos pros executáveis de teste de `tests/` (rodam FORA

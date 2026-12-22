@@ -6,14 +6,46 @@
 //! recuperados — o próximo quadro já sai com o número certo da grade (o pts), e
 //! a contagem de atrasados sobe.
 
+#[cfg(windows)]
 use std::sync::OnceLock;
 
+#[cfg(windows)]
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
+#[cfg(windows)]
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
+#[cfg(windows)]
 use windows::Win32::System::Threading::{
     CreateWaitableTimerExW, SetWaitableTimer, WaitForSingleObject, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, INFINITE, TIMER_ALL_ACCESS,
 };
 
+/// Agora, em ns: fora do Windows, o `CLOCK_MONOTONIC` (o do Aylis), o mesmo dos quadros da
+/// tela e do som que ele captura.
+#[cfg(not(windows))]
+pub fn now_ns() -> u64 {
+    aylis::media::monotonic_ns()
+}
+
+/// Fora do Windows o `sleep` já tem a precisão de que a grade precisa.
+#[cfg(not(windows))]
+#[derive(Default)]
+pub struct Sleeper;
+
+#[cfg(not(windows))]
+impl Sleeper {
+    pub fn new() -> Self {
+        Self
+    }
+
+    /// Dorme até `deadline_ns` (relógio do `now_ns`). Já passou = volta na hora.
+    pub fn sleep_until(&self, deadline_ns: u64) {
+        let now = now_ns();
+        if deadline_ns > now {
+            std::thread::sleep(std::time::Duration::from_nanos(deadline_ns - now));
+        }
+    }
+}
+
+#[cfg(windows)]
 fn qpc_freq() -> i64 {
     static FREQ: OnceLock<i64> = OnceLock::new();
     *FREQ.get_or_init(|| {
@@ -24,6 +56,7 @@ fn qpc_freq() -> i64 {
 }
 
 /// Agora, em ns, pelo QPC.
+#[cfg(windows)]
 pub fn now_ns() -> u64 {
     let mut c = 0i64;
     let _ = unsafe { QueryPerformanceCounter(&mut c) };
@@ -32,6 +65,7 @@ pub fn now_ns() -> u64 {
 
 /// Um valor de QPC (o WASAPI entrega o instante de cada pacote nessa unidade,
 /// em 100 ns — ver `audio`) convertido pra ns.
+#[cfg(windows)]
 pub fn qpc_to_ns(c: i64) -> u64 {
     let f = qpc_freq() as i128;
     ((c as i128) * 1_000_000_000 / f) as u64
@@ -39,10 +73,12 @@ pub fn qpc_to_ns(c: i64) -> u64 {
 
 /// Espera precisa: timer de alta resolução (Windows 10 1803+). Sem ele, o
 /// `Sleep` do Windows anda de 15,6 em 15,6 ms e a 60 fps a grade viraria serra.
+#[cfg(windows)]
 pub struct Sleeper {
     timer: HANDLE,
 }
 
+#[cfg(windows)]
 impl Sleeper {
     pub fn new() -> Self {
         let timer = unsafe { CreateWaitableTimerExW(None, None, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS.0) }.unwrap_or_default();
@@ -72,12 +108,14 @@ impl Sleeper {
     }
 }
 
+#[cfg(windows)]
 impl Default for Sleeper {
     fn default() -> Self {
         Self::new()
     }
 }
 
+#[cfg(windows)]
 impl Drop for Sleeper {
     fn drop(&mut self) {
         if !self.timer.is_invalid() {

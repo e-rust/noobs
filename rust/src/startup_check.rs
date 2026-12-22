@@ -36,6 +36,11 @@ fn exe_dir() -> PathBuf {
 }
 
 pub fn validate_runtime() -> Vec<Missing> {
+    // Fora do Windows o FFmpeg é o do sistema (não fica ao lado do executável): quem usa
+    // avisa se ele faltar.
+    if cfg!(not(windows)) {
+        return Vec::new();
+    }
     let exe = exe_dir();
     RUNTIME_DLLS
         .iter()

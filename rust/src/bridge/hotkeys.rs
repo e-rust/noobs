@@ -295,6 +295,18 @@ pub fn trigger(index: usize) {
     }
 }
 
+/// O primeiro item de print, como se o atalho dele fosse apertado (o "Tirar print" da bandeja
+/// no Linux, onde o Wayland pode recusar o atalho global). `false`: não há item de print.
+pub fn trigger_screenshot() -> bool {
+    match list().iter().position(|it| it.mode == Mode::Screenshot) {
+        Some(i) => {
+            trigger(i);
+            true
+        }
+        None => false,
+    }
+}
+
 /// O atalho de print: o monitor do mouse e a área salva saem na hora; a seleção (ou a
 /// área salva que não existe ainda) congela a tela e abre a seleção.
 fn take_screenshot(it: &Item) {
@@ -315,25 +327,39 @@ fn take_screenshot(it: &Item) {
         (ShotTarget::Select | ShotTarget::Area, _) => None,
     };
     if let Some(rect) = fixed {
-        match rect.and_then(screenshot::capture) {
-            Some(shot) => screenshot::deliver(shot, dir, it.open_viewer),
+        let Some(rect) = rect else {
+            post_error(lang::tr("Não foi possível capturar a tela."));
+            return;
+        };
+        let open = it.open_viewer;
+        // No Windows a resposta é na hora; fora dele vem do Aylis (no Wayland, pelo portal).
+        screenshot::capture_async(rect, move |shot| match shot {
+            Some(shot) => screenshot::deliver(shot, dir, open),
             None => post_error(lang::tr("Não foi possível capturar a tela.")),
-        }
+        });
         return;
     }
     // Seleção: o print é o de AGORA; a seleção só escolhe o pedaço.
-    let Some(frozen) = screenshot::capture(screenshot::virtual_screen()) else {
-        post_error(lang::tr("Não foi possível capturar a tela."));
+    let (last_area, start_tool, open) = (it.last_area, it.start_tool.clone(), it.open_viewer);
+    screenshot::capture_async(screenshot::virtual_screen(), move |frozen| match frozen {
+        Some(frozen) => open_shot_editor(frozen, last_area, &start_tool, open),
+        None => post_error(lang::tr("Não foi possível capturar a tela.")),
+    });
+}
+
+/// A seleção do print sobre a imagem congelada `frozen` (a área de trabalho inteira).
+fn open_shot_editor(frozen: screenshot::Shot, last_area: bool, start_tool: &str, open_viewer: bool) {
+    if area_select::is_active() {
         return;
-    };
+    }
     // O editor mostra ESTA imagem, parada (não a tela ao vivo): o que se escolhe é o que
     // estava na tela quando o atalho foi apertado. Escolhida a área, as marcas e o Copiar
     // ou Salvar esperam o usuário; a imagem final vem pronta dele.
     let (w, h) = (frozen.area.w, frozen.area.h);
     // "Abrir com a última área": a do último print, se ainda cabe nas telas de agora.
-    let preset = if it.last_area { hotkeys::last_shot_area().and_then(area::clamp_to_screen) } else { None };
-    SHOT_OPEN.with(|o| o.set(it.open_viewer));
-    if !print_editor::start(on_shot_done, frozen.rgba, w, h, preset, &it.start_tool) {
+    let preset = if last_area { hotkeys::last_shot_area().and_then(area::clamp_to_screen) } else { None };
+    SHOT_OPEN.with(|o| o.set(open_viewer));
+    if !print_editor::start(on_shot_done, frozen.rgba, w, h, preset, start_tool) {
         log!("Atalhos: o editor do print nao abriu.");
     }
 }

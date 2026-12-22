@@ -18,11 +18,19 @@
 //! `Behavior:Win32/Persistence.A!ml` e pôs o NoOBS em quarentena. A tarefa saiu: quem ainda
 //! a tem perde ela no próximo início elevado ([`remove_old_task`]).
 
+//! Fora do Windows a opção não existe (o NoOBS não roda como root): nunca reabre, e o resto
+//! não faz nada.
+
+#[cfg(windows)]
 use std::os::windows::process::CommandExt;
 
+#[cfg(windows)]
 use windows::core::{w, PCWSTR};
+#[cfg(windows)]
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
+#[cfg(windows)]
 use windows::Win32::Security::{GetTokenInformation, TOKEN_QUERY};
+#[cfg(windows)]
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
 use crate::{config, log};
@@ -35,7 +43,7 @@ pub fn is_process_elevated() -> bool {
 /// Com `runAsAdmin` ligado e sem elevação, reabre elevado pelo Aylis (o UAC, com os argumentos
 /// de agora) e devolve `true` (quem chamou sai na hora). `false` = seguir normal.
 pub fn relaunch_elevated_if_wanted() -> bool {
-    if !config::get_config_bool("runAsAdmin", false) {
+    if cfg!(not(windows)) || !config::get_config_bool("runAsAdmin", false) {
         return false;
     }
     if is_process_elevated() {
@@ -72,10 +80,22 @@ fn on_uac_refused(err: &str) {
 /// no projeto): `HKCU\Software\NoOBS\RunAsAdmin` = 1 ou 0. É a mesma da opção em
 /// Configurações → Geral: as duas ficam iguais (ao atualizar, o instalador mostra a caixa
 /// como ela está).
+#[cfg(windows)]
 const CHOICE_KEY: PCWSTR = w!("Software\\NoOBS");
+#[cfg(windows)]
 const CHOICE_VALUE: PCWSTR = w!("RunAsAdmin");
 
+/// Fora do Windows não há instalador com a caixa: nada no registro.
+#[cfg(not(windows))]
+fn read_choice() -> Option<bool> {
+    None
+}
+
+#[cfg(not(windows))]
+fn write_choice(_on: bool) {}
+
 /// O que está no registro (`None`: nada gravado ainda).
+#[cfg(windows)]
 fn read_choice() -> Option<bool> {
     use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
     if cfg!(test) {
@@ -87,6 +107,7 @@ fn read_choice() -> Option<bool> {
     ok.then_some(value != 0)
 }
 
+#[cfg(windows)]
 fn write_choice(on: bool) {
     use windows::Win32::System::Registry::{RegSetKeyValueW, HKEY_CURRENT_USER, REG_DWORD};
     if cfg!(test) {
@@ -118,10 +139,19 @@ pub fn set_wanted(on: bool) {
 }
 
 /// `CREATE_NO_WINDOW`: o `schtasks` sem piscar um console.
+#[cfg(windows)]
 const NO_WINDOW: u32 = 0x0800_0000;
+
+/// A tarefa agendada e o direito de encerrar só existem no Windows.
+#[cfg(not(windows))]
+pub fn remove_old_task() {}
+
+#[cfg(not(windows))]
+pub fn let_user_terminate() {}
 
 /// O nome da tarefa que a 0.0.9 criava para este exe: "NoOBS elevado" e um código do
 /// caminho (FNV-1a).
+#[cfg(windows)]
 fn old_task_name() -> String {
     let exe = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
     let mut h: u32 = 0x811C_9DC5;
@@ -131,6 +161,7 @@ fn old_task_name() -> String {
     format!("NoOBS elevado {h:08x}")
 }
 
+#[cfg(windows)]
 fn schtasks(args: &[&str]) -> bool {
     // Teste: sem mexer no Agendador de Tarefas de verdade.
     if cfg!(test) {
@@ -148,6 +179,7 @@ fn schtasks(args: &[&str]) -> bool {
 
 /// Elevado: apaga a tarefa da 0.0.9, se ela existe (numa thread: o `schtasks` leva uns
 /// décimos de segundo). Só elevado dá para apagar uma tarefa com privilégios mais altos.
+#[cfg(windows)]
 pub fn remove_old_task() {
     if !is_process_elevated() {
         return;
@@ -167,6 +199,7 @@ pub fn remove_old_task() {
 /// alta barra quem é de integridade média), o NoOBS fica aberto e o instalador não
 /// consegue gravar o `NoOBS.exe`. Libera só encerrar e consultar: nada de ler a memória
 /// nem injetar código. No-op sem elevação.
+#[cfg(windows)]
 pub fn let_user_terminate() {
     use windows::Win32::Foundation::{LocalFree, HLOCAL};
     use windows::Win32::Security::Authorization::{

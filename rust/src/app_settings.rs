@@ -1503,6 +1503,16 @@ fn load_general(ui: &mut Ui) {
     frm.chkRunAsAdmin.set_checked(ui, config::get_config_bool("runAsAdmin", false));
     let state = if crate::elevate::is_process_elevated() { "Agora: rodando como administrador." } else { "Agora: rodando sem administrador." };
     frm.lblRunAsAdminState.set_text(ui, lang::tr(state));
+    // Fora do Windows: o início é com a sessão, e não há administrador (nem UAC) para pedir.
+    if !cfg!(windows) {
+        frm.chkAutostart.set_text(ui, lang::tr("Iniciar com o sistema"));
+        frm.lblAutostartHint.set_text(ui, lang::tr("O NoOBS sobe automaticamente quando você entra no sistema."));
+        frm.lblLanguageHint.set_text(ui, lang::tr("Idioma da interface do NoOBS. \"Automático\" usa o idioma do sistema; outros valores forçam o idioma escolhido."));
+        frm.chkRunAsAdmin.set_visible(ui, false);
+        frm.lblRunAsAdminHint.set_visible(ui, false);
+        frm.lblRunAsAdminState.set_visible(ui, false);
+        frm.lnRule5.set_visible(ui, false);
+    }
     let tray = config::get_config_bool("closeToTray", true);
     frm.chkCloseToTray.set_checked(ui, tray);
     // Hibernar só vale indo para a bandeja.

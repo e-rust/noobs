@@ -15,7 +15,6 @@
 //!   navegada. São coisas diferentes, não unifique.
 
 use std::cell::RefCell;
-use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -103,8 +102,8 @@ fn full_path(p: &str) -> Option<PathBuf> {
 
 fn lower_with_sep(p: &Path) -> String {
     let mut s = p.to_string_lossy().to_lowercase();
-    if !s.ends_with('\\') {
-        s.push('\\');
+    if !s.ends_with(std::path::MAIN_SEPARATOR) {
+        s.push(std::path::MAIN_SEPARATOR);
     }
     s
 }
@@ -241,8 +240,10 @@ pub fn list_sub_folders(dir: &str) -> Vec<String> {
     rd.flatten()
         .filter(|e| e.path().is_dir())
         .filter(|e| {
-            e.metadata().map(|m| m.file_attributes() & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM) == 0).unwrap_or(true)
+            e.metadata().map(|m| crate::win::file_attributes(&m) & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM) == 0).unwrap_or(true)
         })
+        // Fora do Windows, a pasta oculta é a que começa com ponto.
+        .filter(|e| cfg!(windows) || !e.file_name().to_string_lossy().starts_with('.'))
         .map(|e| trim_sep(&e.path().to_string_lossy()).to_owned())
         .collect()
 }
@@ -280,15 +281,15 @@ pub fn is_in_hidden_folder(path: &str, hidden: &[String]) -> bool {
         return false;
     }
     let mut root = record_dir().to_string_lossy().into_owned();
-    if !root.ends_with('\\') {
-        root.push('\\');
+    if !root.ends_with(std::path::MAIN_SEPARATOR) {
+        root.push(std::path::MAIN_SEPARATOR);
     }
     let lower = path.to_lowercase();
     if !lower.starts_with(&root.to_lowercase()) {
         return false;
     }
     let rel = &path[root.len()..];
-    match rel.find('\\') {
+    match rel.find(std::path::MAIN_SEPARATOR) {
         None => false, // arquivo solto na raiz
         Some(p) => is_hidden_folder_name(&rel[..p], hidden),
     }
@@ -300,7 +301,7 @@ pub fn is_file_cloud_only(path: &str) -> bool {
     if path.is_empty() {
         return false;
     }
-    std::fs::metadata(path).map(|m| m.file_attributes() & FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS != 0).unwrap_or(false)
+    std::fs::metadata(path).map(|m| crate::win::file_attributes(&m) & FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS != 0).unwrap_or(false)
 }
 
 // ---------------------------------------------------------------------------
@@ -388,8 +389,8 @@ fn build_breadcrumb() -> Vec<Crumb> {
         let cur = trim_sep(&cur);
         let rel = cur.get(root.len() + 1..).unwrap_or("");
         let mut acc = root.clone();
-        for part in rel.split('\\').filter(|p| !p.is_empty()) {
-            acc = format!("{acc}\\{part}");
+        for part in rel.split(std::path::MAIN_SEPARATOR).filter(|p| !p.is_empty()) {
+            acc = format!("{acc}{}{part}", std::path::MAIN_SEPARATOR);
             items.push(Crumb { id: acc.clone(), name: part.to_owned(), root: false });
         }
     }

@@ -146,7 +146,7 @@ pub fn root_folders() -> Vec<crate::view::RootFolder> {
 
 pub fn handle_set_folder_hidden(name: &str, hidden: bool) {
     let key = name.trim().to_lowercase();
-    if key.is_empty() || key.contains('\\') {
+    if key.is_empty() || key.contains(['\\', '/']) {
         return;
     }
     let mut arr: Vec<Value> = hidden_folder_names().into_iter().filter(|s| *s != key).map(Value::String).collect();
@@ -545,7 +545,9 @@ pub fn sync_pause(capturing: bool) {
 /// Transcrição automática ao fim de uma gravação (`transcribeOnStop`, padrão ligado). Sem o
 /// motor instalado o item espera na fila persistida.
 pub fn enqueue_after_capture(path: &str) {
-    if config::get_config_bool("transcribeOnStop", true) {
+    // Fora do Windows o motor local ainda não existe: a gravação ficaria na fila esperando a
+    // instalação para sempre (e tentando de novo a cada 10 s).
+    if cfg!(windows) && config::get_config_bool("transcribeOnStop", true) {
         transcribe::enqueue(path, false);
     }
 }

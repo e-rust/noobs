@@ -10,14 +10,25 @@
 //! - **software** (`lib*`): o NV12 desce pra memória por uma textura de
 //!   staging e vai num quadro comum.
 
+//!
+//! Fora do Windows só existe o caminho de software: o quadro sai do canvas da CPU
+//! (`gpu::Canvas`) já convertido pra YUV.
+
+#[cfg(windows)]
 use std::ffi::c_void;
 
+#[cfg(windows)]
 use windows::core::Interface;
+#[cfg(windows)]
 use windows::Win32::Graphics::Direct3D11::{
     ID3D11Device, ID3D11Texture2D, D3D11_BIND_FLAG, D3D11_CPU_ACCESS_READ, D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
 };
+#[cfg(windows)]
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_NV12, DXGI_SAMPLE_DESC};
 
+#[cfg(not(windows))]
+use super::gpu::Canvas;
+#[cfg(windows)]
 use super::gpu::Device;
 use crate::ffi::ffmpeg::*;
 use crate::log;
@@ -68,7 +79,11 @@ pub trait VideoEncoder: Send {
     fn stream_info(&self) -> Result<StreamInfo, String>;
     /// Codifica o quadro `pts` (em 1/fps). Os pacotes prontos vão pra `out`.
     /// `key` = este quadro TEM que ser keyframe (corte do buffer, retomada da pausa).
+    #[cfg(windows)]
     fn encode(&mut self, dev: &Device, nv12: &ID3D11Texture2D, pts: i64, key: bool, out: &mut Vec<Packet>) -> Result<(), String>;
+    /// Fora do Windows o quadro é o canvas da CPU (BGRA), convertido aqui.
+    #[cfg(not(windows))]
+    fn encode(&mut self, canvas: &Canvas, pts: i64, key: bool, out: &mut Vec<Packet>) -> Result<(), String>;
     /// Fim: esvazia o que o encoder segurou.
     fn flush(&mut self, out: &mut Vec<Packet>);
 }
@@ -108,20 +123,25 @@ fn is_hw(codec: &str) -> bool {
     c.ends_with("_amf") || c.ends_with("_nvenc")
 }
 
+#[cfg(windows)]
 unsafe fn rd<T: Copy>(base: *const c_void, off: usize) -> T {
     ((base as *const u8).add(off) as *const T).read_unaligned()
 }
+#[cfg(windows)]
 unsafe fn wr<T>(base: *mut c_void, off: usize, v: T) {
     ((base as *mut u8).add(off) as *mut T).write_unaligned(v)
 }
 
 /// `AVBufferRef*` com unref no Drop.
+#[cfg(windows)]
 struct BufRef(*mut c_void);
+#[cfg(windows)]
 impl BufRef {
     fn data(&self) -> *mut c_void {
         unsafe { rd(self.0, OFFS_BUFREF_DATA) }
     }
 }
+#[cfg(windows)]
 impl Drop for BufRef {
     fn drop(&mut self) {
         if !self.0.is_null() {
@@ -135,11 +155,17 @@ impl Drop for BufRef {
 /// Device D3D11 do FFmpeg montado sobre o NOSSO `ID3D11Device` + pool de
 /// quadros NV12 na GPU. Os offsets (`OFFS_HW*`) são do avutil-59 e cada um é
 /// conferido aqui contra um valor conhecido antes de escrever.
+#[cfg(windows)]
 struct HwFrames {
     _device: BufRef,
     frames: BufRef,
 }
 
+/// Fora do Windows não há quadro na GPU: o tipo existe só pra não ser construído.
+#[cfg(not(windows))]
+enum HwFrames {}
+
+#[cfg(windows)]
 impl HwFrames {
     fn new(device: &ID3D11Device, w: u32, h: u32) -> Result<Self, String> {
         let a = api()?;
@@ -195,6 +221,7 @@ impl HwFrames {
 }
 
 /// Textura de staging pra descer o NV12 (caminho de software).
+#[cfg(windows)]
 struct Readback {
     staging: ID3D11Texture2D,
 }
@@ -205,6 +232,7 @@ pub struct AvVideoEncoder {
     ctx: CodecCtx,
     cfg: VideoEncoderConfig,
     hw: Option<HwFrames>,
+    #[cfg(windows)]
     readback: Option<Readback>,
     frame: Frame,
     pkt: Packet,
@@ -260,7 +288,10 @@ impl AvVideoEncoder {
             (a.util.av_opt_set)(ctx.ptr(), c"colorspace".as_ptr(), c"bt709".as_ptr(), 0);
             (a.util.av_opt_set)(ctx.ptr(), c"color_range".as_ptr(), c"tv".as_ptr(), 0);
             match hw_frames {
+                #[cfg(windows)]
                 Some(h) => set_hw_frames_ctx(ctx.ptr(), h.frames.0)?,
+                #[cfg(not(windows))]
+                Some(h) => match *h {},
                 None => ctx.set_threads_auto(),
             }
         }
@@ -304,6 +335,79 @@ impl AvVideoEncoder {
         Ok(ctx)
     }
 
+    /// Fora do Windows: só os encoders de software (o quadro vem da CPU).
+    #[cfg(not(windows))]
+    pub fn open(cfg: &VideoEncoderConfig) -> Result<Self, String> {
+        if is_hw(&cfg.codec) {
+            return Err(format!("\"{}\" precisa do quadro na placa (D3D11), que só existe no Windows", cfg.codec));
+        }
+        let ctx = Self::open_ctx(cfg, None)?;
+        log!("Captura: encoder {} {}x{} @{} fps crf={} (quadro da CPU)", cfg.codec, cfg.width, cfg.height, cfg.fps, cfg.crf);
+        Ok(Self {
+            name: cfg.codec.clone(),
+            cfg: cfg.clone(),
+            hw: None,
+            frame: Frame::alloc().ok_or("av_frame_alloc")?,
+            pkt: Packet::alloc().ok_or("av_packet_alloc")?,
+            can_force_key: true,
+            extradata: extradata_of(&ctx),
+            restarts: 0,
+            sent: 0,
+            ctx,
+        })
+    }
+
+    /// Converte o canvas pro quadro do encoder.
+    #[cfg(not(windows))]
+    fn fill_cpu(&mut self, canvas: &Canvas) -> Result<(), String> {
+        let a = api()?;
+        let (w, h) = (self.cfg.width, self.cfg.height);
+        if canvas.width != w || canvas.height != h {
+            return Err(format!("canvas {}x{} num encoder {w}x{h}", canvas.width, canvas.height));
+        }
+        self.frame.unref();
+        self.frame.width = w as i32;
+        self.frame.height = h as i32;
+        let fmt = sw_pix_fmt(&self.cfg.codec);
+        self.frame.format = fmt;
+        let rc = unsafe { (a.util.av_frame_get_buffer)(self.frame.ptr(), 0) };
+        if rc < 0 {
+            return Err(format!("av_frame_get_buffer: {}", av_err_str(rc)));
+        }
+        let planes = [self.frame.data[0], self.frame.data[1], self.frame.data[2]];
+        let strides = [self.frame.linesize[0] as usize, self.frame.linesize[1] as usize, self.frame.linesize[2] as usize];
+        // SAFETY: o av_frame_get_buffer alocou os planos do formato pra w×h.
+        unsafe { canvas.write_yuv(planes, strides, fmt == AV_PIX_FMT_NV12) };
+        Ok(())
+    }
+
+    /// Keyframe sem suporte do encoder: reabre antes do quadro (ver `can_force_key`).
+    fn begin_frame(&mut self, key: bool, out: &mut Vec<Packet>) -> Result<(), String> {
+        // O 1º quadro de um encoder recém-aberto já é keyframe: reabrir ali seria
+        // só custo (e no 1º AMF do processo custa quadros atrasados).
+        if key && !self.can_force_key && self.sent > 0 {
+            self.restart(out)?;
+            self.sent = 0;
+        }
+        self.sent += 1;
+        Ok(())
+    }
+
+    /// Manda o quadro preenchido pro encoder e recolhe os pacotes prontos.
+    fn send_frame(&mut self, pts: i64, key: bool, out: &mut Vec<Packet>) -> Result<(), String> {
+        self.frame.pts = pts;
+        // AV_PICTURE_TYPE_I (1) força keyframe; NONE (0) deixa o encoder decidir.
+        self.frame.pict_type = if key { 1 } else { 0 };
+        let a = api()?;
+        let rc = unsafe { (a.codec.avcodec_send_frame)(self.ctx.ptr(), self.frame.ptr()) };
+        self.frame.unref();
+        if rc < 0 && rc != AVERROR_EAGAIN {
+            return Err(format!("avcodec_send_frame: {}", av_err_str(rc)));
+        }
+        self.drain(out)
+    }
+
+    #[cfg(windows)]
     pub fn open(dev: &Device, cfg: &VideoEncoderConfig) -> Result<Self, String> {
         let hw = is_hw(&cfg.codec);
         let hw_frames = if hw { Some(HwFrames::new(&dev.device, cfg.width, cfg.height)?) } else { None };
@@ -378,6 +482,7 @@ impl AvVideoEncoder {
         }
     }
 
+    #[cfg(windows)]
     fn fill_hw(&mut self, dev: &Device, nv12: &ID3D11Texture2D) -> Result<(), String> {
         let a = api()?;
         let h = self.hw.as_ref().ok_or("sem pool de quadros")?;
@@ -393,6 +498,7 @@ impl AvVideoEncoder {
         Ok(())
     }
 
+    #[cfg(windows)]
     fn fill_sw(&mut self, dev: &Device, nv12: &ID3D11Texture2D) -> Result<(), String> {
         let a = api()?;
         let rb = self.readback.as_ref().ok_or("sem staging")?;
@@ -460,6 +566,7 @@ fn extradata_of(ctx: &CodecCtx) -> Vec<u8> {
 
 /// `AVCodecContext.hw_frames_ctx` por offset, conferido pela âncora
 /// `extra_hw_frames` (AVOption) 20 bytes depois, e exigindo o campo vazio.
+#[cfg(windows)]
 unsafe fn set_hw_frames_ctx(ctx: *mut AVCodecContext, frames: *mut c_void) -> Result<(), String> {
     let a = api()?;
     const MARK: i32 = 0x2468;
@@ -504,29 +611,22 @@ impl VideoEncoder for AvVideoEncoder {
         Ok(info)
     }
 
+    #[cfg(windows)]
     fn encode(&mut self, dev: &Device, nv12: &ID3D11Texture2D, pts: i64, key: bool, out: &mut Vec<Packet>) -> Result<(), String> {
-        // O 1º quadro de um encoder recém-aberto já é keyframe: reabrir ali seria
-        // só custo (e no 1º AMF do processo custa quadros atrasados).
-        if key && !self.can_force_key && self.sent > 0 {
-            self.restart(out)?;
-            self.sent = 0;
-        }
-        self.sent += 1;
+        self.begin_frame(key, out)?;
         if self.hw.is_some() {
             self.fill_hw(dev, nv12)?;
         } else {
             self.fill_sw(dev, nv12)?;
         }
-        self.frame.pts = pts;
-        // AV_PICTURE_TYPE_I (1) força keyframe; NONE (0) deixa o encoder decidir.
-        self.frame.pict_type = if key { 1 } else { 0 };
-        let a = api()?;
-        let rc = unsafe { (a.codec.avcodec_send_frame)(self.ctx.ptr(), self.frame.ptr()) };
-        self.frame.unref();
-        if rc < 0 && rc != AVERROR_EAGAIN {
-            return Err(format!("avcodec_send_frame: {}", av_err_str(rc)));
-        }
-        self.drain(out)
+        self.send_frame(pts, key, out)
+    }
+
+    #[cfg(not(windows))]
+    fn encode(&mut self, canvas: &Canvas, pts: i64, key: bool, out: &mut Vec<Packet>) -> Result<(), String> {
+        self.begin_frame(key, out)?;
+        self.fill_cpu(canvas)?;
+        self.send_frame(pts, key, out)
     }
 
     fn flush(&mut self, out: &mut Vec<Packet>) {

@@ -21,10 +21,18 @@ fn store() -> &'static Mutex<Map<String, Value>> {
 }
 
 pub fn config_dir() -> PathBuf {
+    #[cfg(windows)]
     let base = std::env::var_os("LOCALAPPDATA")
         .or_else(|| std::env::var_os("APPDATA"))
         .map(PathBuf::from)
         .unwrap_or_default();
+    // Fora do Windows, a pasta de dados do XDG (`~/.local/share`).
+    #[cfg(not(windows))]
+    let base = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local").join("share")))
+        .unwrap_or_else(std::env::temp_dir);
     base.join("NoOBS")
 }
 

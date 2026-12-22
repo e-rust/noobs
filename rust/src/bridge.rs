@@ -537,7 +537,13 @@ fn init_ui() {
 }
 
 /// `HKCU\Software\NoOBS\FirstRun` = 1 (escrito pelo instalador na instalação):
-/// devolve true UMA vez e apaga o valor.
+/// devolve true UMA vez e apaga o valor. Fora do Windows não há instalador que marque: não.
+#[cfg(not(windows))]
+fn consume_first_run_flag() -> bool {
+    false
+}
+
+#[cfg(windows)]
 fn consume_first_run_flag() -> bool {
     use windows::core::w;
     use windows::Win32::System::Registry::{RegDeleteKeyValueW, RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
@@ -623,7 +629,7 @@ pub use recording::{handle_record_pause, handle_record_stop, last_encoder_caps, 
 pub use replay::{handle_save_replay, handle_set_replay_enabled};
 pub use window_record::{handle_list_capture_windows, handle_record_window};
 pub use area::handle_select_capture_area;
-pub use hotkeys::{saved_areas, trigger as trigger_hotkey};
+pub use hotkeys::{saved_areas, trigger as trigger_hotkey, trigger_screenshot};
 pub use export::export_in_use;
 pub use folders::{
     handle_create_folder, handle_delete_folder, handle_merge_recordings, handle_move_items, handle_open_folder, handle_rename_folder,
