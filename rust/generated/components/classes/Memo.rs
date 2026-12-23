@@ -325,6 +325,12 @@ impl Memo {
     pub fn set_on_suggestion_pick(self, ui: &mut Ui, value: impl Into<String>) {
         handles::write(ui, self.id, "on_suggestion_pick", Into::<String>::into(value))
     }
+    pub fn on_hover_word(self, ui: &Ui) -> String {
+        handles::text(ui, handles::read(ui, self.id, "on_hover_word"))
+    }
+    pub fn set_on_hover_word(self, ui: &mut Ui, value: impl Into<String>) {
+        handles::write(ui, self.id, "on_hover_word", Into::<String>::into(value))
+    }
     pub fn sel_start(self, ui: &Ui) -> i64 {
         handles::read(ui, self.id, "sel_start").and_then(|v| v.to_i64().ok()).unwrap_or_default()
     }
@@ -987,6 +993,16 @@ impl Memo {
     }
     pub fn hide_suggestions(self, ui: &mut Ui) -> Result<(), String> {
         handles::try_call(ui, self.id, "hide_suggestions", &[]).map(|_| ())
+    }
+    pub fn show_tip(self, ui: &mut Ui, text: &str, index: i64) -> Result<(), String> {
+        handles::try_call(ui, self.id, "show_tip", &[PropValue::String(text.to_string()), index.into()]).map(|_| ())
+    }
+    pub fn hide_tip(self, ui: &mut Ui) -> Result<(), String> {
+        handles::try_call(ui, self.id, "hide_tip", &[]).map(|_| ())
+    }
+    pub fn word_at(self, ui: &mut Ui, index: i64) -> Result<Option<TextRange>, String> {
+        let v = handles::try_call(ui, self.id, "word_at", &[index.into()])?;
+        Ok(v.to_str().ok().and_then(|t| aylis::json::serde_json::from_str::<aylis::json::serde_json::Value>(t).ok()).filter(|j| !j.is_null()).map(|j| TextRange::from_json(&j)))
     }
     pub fn set_highlights(self, ui: &mut Ui, ranges: Vec<TextRange>) -> Result<(), String> {
         handles::try_call(ui, self.id, "set_highlights", &[PropValue::String(TextRange::list_text(&ranges))]).map(|_| ())

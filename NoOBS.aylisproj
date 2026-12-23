@@ -439,7 +439,7 @@
     "linux": {
       "installer": "deb",
       "description": "Gravador de tela com motor de captura próprio",
-      "depends": [
+      "recommends": [
         "tesseract-ocr",
         "tesseract-ocr-por",
         "tesseract-ocr-spa"

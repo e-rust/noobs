@@ -9,12 +9,10 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
 use std::time::Duration;
 
 
 use crate::audio_tracks::compute_audio_track_assignments;
-use crate::audio_watch::{self, DeviceChangeKind};
 use crate::engine;
 use crate::types::Webcam;
 use crate::view::{self, AudioMeter, Device, MonitorThumb, PendingKind};
@@ -34,7 +32,8 @@ pub const TIMER_AUDIO_REFRESH: usize = 7003;
 pub const TIMER_MONITOR_REFRESH: usize = 7004;
 pub const TIMER_AUDIO_METER: usize = 7005;
 pub const TIMER_WEBCAM_REFRESH: usize = 7007;
-const AUDIO_REFRESH_DEBOUNCE_MS: u32 = 800;
+/// O Aylis já junta a rajada em 500 ms; um pouco mais que isso junta dois avisos seguidos.
+const AUDIO_REFRESH_DEBOUNCE_MS: u32 = 600;
 const MONITOR_REFRESH_DEBOUNCE_MS: u32 = 2500;
 const WEBCAM_REFRESH_DEBOUNCE_MS: u32 = 800;
 const AUDIO_METER_MS: u32 = 100;
@@ -545,10 +544,18 @@ pub fn on_display_change() {
     ui::set_timer(TIMER_MONITOR_REFRESH, MONITOR_REFRESH_DEBOUNCE_MS);
 }
 
-/// Um aparelho entrou ou saiu (o `on_devices_change` do Aylis): qualquer mudança de hardware.
-/// O DirectShow não tem callback nativo, então é por aqui que a webcam é achada.
+/// Um aparelho entrou ou saiu, ou mudou a saída ou a entrada de som padrão (o
+/// `on_devices_change` do Aylis, com a rajada já juntada). O DirectShow não tem callback nativo,
+/// então é por aqui também que a webcam é achada.
 pub fn on_device_node_change() {
-    log!("Aparelhos: o Windows avisou que um aparelho entrou ou saiu.");
+    log!("Aparelhos: o sistema avisou que um aparelho entrou, saiu ou deixou de ser o padrão.");
+    // O áudio também durante a gravação: a decisão "banner × refresh × nada" é do
+    // `apply_audio_refresh`, depois que o worker enumera e compara a assinatura. Hibernando, não:
+    // o `do_init` da volta lista tudo de novo.
+    if with_dev(|d| d.initialized) {
+        ui::kill_timer(TIMER_AUDIO_REFRESH);
+        ui::set_timer(TIMER_AUDIO_REFRESH, AUDIO_REFRESH_DEBOUNCE_MS);
+    }
     if recording_active() {
         // Marca pendente e aplica após o stop: monitor/webcam ficam bloqueados
         // durante a gravação, não há como refazer no meio.
@@ -557,27 +564,6 @@ pub fn on_device_node_change() {
     }
     ui::kill_timer(TIMER_WEBCAM_REFRESH);
     ui::set_timer(TIMER_WEBCAM_REFRESH, WEBCAM_REFRESH_DEBOUNCE_MS);
-}
-
-/// Callback do `audio_watch` (thread do WASAPI): só reagenda o debounce, na main.
-/// A decisão "banner × refresh × nada" é do `apply_audio_refresh`, depois que o
-/// worker enumera e compara a assinatura — assim nada é notificado à toa.
-fn on_audio_device_change(kind: DeviceChangeKind, device_id: &str) {
-    let short: String = if device_id.chars().count() > 40 {
-        device_id.chars().take(37).collect::<String>() + "..."
-    } else {
-        device_id.to_owned()
-    };
-    let friendly = wam::resolve_device_name(device_id);
-    if friendly.is_empty() {
-        log!("AudioWatch: {} id=\"{short}\"", kind.name());
-    } else {
-        log!("AudioWatch: {} \"{friendly}\" (id=\"{short}\")", kind.name());
-    }
-    mainthread::queue(|| {
-        ui::kill_timer(TIMER_AUDIO_REFRESH);
-        ui::set_timer(TIMER_AUDIO_REFRESH, AUDIO_REFRESH_DEBOUNCE_MS);
-    });
 }
 
 /// Aplica o que ficou pendente durante a gravação (chamado no stop).
@@ -971,8 +957,6 @@ pub fn do_init() {
     start_thumb_thread();
     // Medidores continuam via WM_TIMER (ok pausar durante o arrasto da janela).
     ui::set_timer(TIMER_AUDIO_METER, AUDIO_METER_MS);
-    // Hot-plug de áudio (continua funcionando sem o motor).
-    audio_watch::start(Arc::new(on_audio_device_change));
     with_dev(|d| d.initialized = true);
 }
 
@@ -1038,7 +1022,6 @@ pub fn suspend() {
         ui::kill_timer(id);
     }
     THUMB_GEN.fetch_add(1, Ordering::SeqCst);
-    audio_watch::stop();
     wam::done_audio();
     with_dev(|d| {
         d.thumb_thread_started = false;
@@ -1053,7 +1036,6 @@ pub fn shutdown() {
     for id in [TIMER_AUDIO_REFRESH, TIMER_MONITOR_REFRESH, TIMER_AUDIO_METER, TIMER_WEBCAM_REFRESH] {
         ui::kill_timer(id);
     }
-    audio_watch::stop();
     wam::done_audio();
 }
 

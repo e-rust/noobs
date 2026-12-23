@@ -128,23 +128,6 @@ pub fn enumerate_audio_devices() -> Vec<AudioDeviceInfo> {
     st.cache.iter().map(|e| e.info.clone()).collect()
 }
 
-/// O nome do aparelho pelo id (da lista; sem ele, o próprio id).
-pub fn resolve_device_name(device_id_str: &str) -> String {
-    if device_id_str.is_empty() {
-        return String::new();
-    }
-    if let Some(e) = lock().cache.iter().find(|e| e.info.device_id == device_id_str) {
-        return e.info.name.clone();
-    }
-    aylis::media::input_devices()
-        .into_iter()
-        .map(|d| (d.id, d.name))
-        .chain(aylis::media::output_devices().into_iter().map(|d| (d.id, d.name)))
-        .find(|(id, _)| id == device_id_str)
-        .map(|(_, name)| name)
-        .unwrap_or_else(|| device_id_str.to_owned())
-}
-
 /// Re-enumera do zero (um aparelho entrou ou saiu); a lista volta na próxima
 /// `enumerate_audio_devices`.
 pub fn refresh_audio_devices() {

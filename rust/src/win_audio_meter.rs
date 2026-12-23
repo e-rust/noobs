@@ -310,28 +310,6 @@ pub fn enumerate_audio_devices() -> Vec<AudioDeviceInfo> {
     st.cache.iter().map(|e| e.info.clone()).collect()
 }
 
-/// Nome amigável de um device id (cache primeiro; senão pergunta direto ao
-/// WASAPI — devices que acabaram de aparecer ou já saíram do cache).
-pub fn resolve_device_name(device_id_str: &str) -> String {
-    if device_id_str.is_empty() {
-        return String::new();
-    }
-    let enumerator = {
-        let st = lock();
-        if let Some(e) = st.cache.iter().find(|e| e.info.device_id.eq_ignore_ascii_case(device_id_str)) {
-            return e.info.name.clone();
-        }
-        st.enumerator.as_ref().map(|e| e.0.clone())
-    };
-    // Fora do lock: não bloqueia o timer de medidores durante a chamada WASAPI.
-    let Some(enumerator) = enumerator else { return String::new() };
-    let wide: Vec<u16> = device_id_str.encode_utf16().chain(std::iter::once(0)).collect();
-    match unsafe { enumerator.GetDevice(windows::core::PCWSTR(wide.as_ptr())) } {
-        Ok(dev) => friendly_name(&dev),
-        Err(_) => String::new(),
-    }
-}
-
 /// Re-enumera do zero (após hot-plug); o rebuild é lazy na próxima
 /// `enumerate_audio_devices`.
 pub fn refresh_audio_devices() {

@@ -73,7 +73,6 @@ macro_rules! modulos_windows {
 modulos_windows! {
     area_frame => "linux/area_frame.rs",
     area_select => "linux/area_select.rs",
-    audio_watch => "linux/audio_watch.rs",
     crash => "linux/crash.rs",
     gpu_usage => "linux/gpu_usage.rs",
     mic_watch => "linux/mic_watch.rs",

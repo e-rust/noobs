@@ -146,7 +146,8 @@ impl FrmMain {
         ui.refuse("");
     }
 
-    /// Um aparelho entrou ou saiu (USB, webcam, áudio): o aviso do sistema, já juntado.
+    /// Um aparelho entrou ou saiu (USB, webcam, áudio), ou mudou o som padrão: o aviso do
+    /// sistema, já juntado.
     pub fn app_devices_change(&mut self, _ui: &mut Ui, _sender: ComponentId, _args: &EventArgs) {
         crate::bridge::on_device_node_change();
     }

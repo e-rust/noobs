@@ -99,8 +99,6 @@ windows = { version = "0.61", features = [
 # em Rust, o GStreamer carregado na hora). O `not(android)` para não repetir a tabela da IDE.
 [target.'cfg(all(target_os = "linux", not(target_os = "android")))'.dependencies]
 aylis = { path = "../.aylis/sdk/crates/aylis", default-features = false, features = ["media", "http", "folder-watcher"] }
-# O aviso de aparelho de áudio ligado ou trocado (o Aylis já a usa, mas não dá esse aviso).
-pulseaudio = "0.3"
 # O motor local de transcrição: o pacote `.tar.gz` do audio.cpp e o `prctl` que derruba o
 # servidor junto com o NoOBS.
 tar = { version = "0.4", default-features = false }
