@@ -504,6 +504,75 @@ fn seletor_de_cores() {
     take_done();
 }
 
+/// O botão direito de novo, com o seletor aberto: ele vai para o novo ponto, também no vão
+/// entre ele e a barra; perto da barra, abre para cima do clique, dentro da área.
+#[test]
+fn botao_direito_leva_o_seletor() {
+    let _t = crate::testkit::begin();
+    let mut e = Ed::open();
+    e.drag((100.0, 100.0), (700.0, 500.0));
+    let mut right = |x: f32, y: f32| {
+        e.h.ui.pointer_down(e.form, Ed::ev(x, y, PointerButton::Secondary));
+        e.h.ui.pointer_up(e.form, Ed::ev(x, y, PointerButton::Secondary));
+        with(|s| s.bar.as_ref().and_then(|b| b.picker)).expect("o seletor aberto")
+    };
+    let at = |r: RectF| (r.x, r.y);
+    assert_eq!(at(right(300.0, 200.0)), (300.0, 200.0));
+    assert_eq!(at(right(350.0, 400.0)), (350.0, 400.0), "abaixo dele, no vão até a barra");
+    let r = right(400.0, 495.0);
+    assert_eq!((r.x, r.bottom()), (400.0, 495.0), "perto da barra: para cima do clique");
+    // Em cima dele mesmo, fica onde está.
+    assert_eq!(right(r.x + 3.0, r.y + 3.0), r);
+    e.close();
+    take_done();
+}
+
+/// O botão direito num texto (digitando ou já escrito) abre as cores sem apagá-lo nem cobri-lo,
+/// e a escolhida vai para ele; o Ctrl+Z volta a cor antes de tirar o texto.
+#[test]
+fn botao_direito_muda_a_cor_do_texto() {
+    let _t = crate::testkit::begin();
+    let mut e = Ed::open();
+    e.drag((100.0, 100.0), (700.0, 500.0));
+    e.button(ShotButton::Tool(Tool::Text));
+    e.click(200.0, 200.0);
+    e.h.type_text("teste");
+    let memo = e.texts()[0].memo;
+    let first = e.texts()[0].color;
+    let right = |e: &mut Ed| {
+        let c = memo_rect(&e.h.ui, memo).expect("o texto").center();
+        e.h.ui.pointer_move(e.form, Ed::ev(c.x, c.y, PointerButton::Secondary));
+        e.h.ui.pointer_down(e.form, Ed::ev(c.x, c.y, PointerButton::Secondary));
+        e.h.ui.pointer_up(e.form, Ed::ev(c.x, c.y, PointerButton::Secondary));
+        e.h.settle();
+        assert_eq!(e.texts().len(), 1, "o texto continua");
+        assert_eq!(memo_text(&e.h.ui, memo), "teste");
+        let picker = with(|s| s.bar.as_ref().and_then(|b| b.picker)).expect("as cores abertas");
+        assert!(!picker.intersects(memo_rect(&e.h.ui, memo).unwrap()), "sem cobrir o texto");
+    };
+
+    // Digitando.
+    right(&mut e);
+    e.button(ShotButton::Color(3));
+    assert_eq!((e.texts()[0].color, with(|s| s.typing)), (an::PALETTE[3], Some(memo)));
+
+    // Já escrito, com outra ferramenta.
+    e.key(Key::Enter);
+    e.button(ShotButton::Tool(Tool::Pointer));
+    right(&mut e);
+    e.button(ShotButton::Color(7));
+    assert_eq!(e.texts()[0].color, an::PALETTE[7]);
+
+    for color in [an::PALETTE[3], first] {
+        e.ctrl('z');
+        assert_eq!(e.texts().first().map(|t| t.color), Some(color), "um passo por cor");
+    }
+    e.ctrl('z');
+    assert!(e.texts().is_empty(), "por fim, o texto");
+    e.close();
+    take_done();
+}
+
 /// O print abre sem dona, mesmo com a janela principal aberta (escondida na bandeja): com o
 /// `show`, a janela dele era possuída pela principal, e o Windows mostrava a principal (branca,
 /// hibernada) depois do print.

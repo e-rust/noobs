@@ -344,6 +344,18 @@ enum Item {
     Mark(an::Mark),
     Text(TextMark),
     Moved { memo: ComponentId, dx: f32, dy: f32 },
+    /// Um texto que trocou de cor (só para o Desfazer: a cor de antes).
+    Colored { memo: ComponentId, from: u32 },
+}
+
+/// O texto do clique com o botão direito: as cores abertas são dele.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Recolor {
+    memo: ComponentId,
+    /// A cor de antes.
+    from: u32,
+    /// Onde ele está (form): as cores abrem sem cobri-lo.
+    rect: RectF,
 }
 
 /// Um texto pego com o mouse: soltar sem arrastar volta a editá-lo; arrastando, ele vai junto.
@@ -458,6 +470,8 @@ struct State {
     /// Onde o seletor abre: no ponto do clique com o botão direito; `None`, embaixo do botão
     /// da cor, na barra.
     picker_at: Option<PointF>,
+    /// O texto que o seletor aberto está colorindo.
+    recolor: Option<Recolor>,
     /// A ferramenta que o Esc soltou: continua sendo a "última usada" do próximo print.
     esc_tool: Option<Tool>,
     hue_drag: bool,
@@ -697,6 +711,7 @@ fn refit(ui: &mut Ui) {
                     *dx *= f;
                     *dy *= f;
                 }
+                Item::Colored { .. } => {}
             }
         }
         texts
@@ -812,6 +827,7 @@ fn reset(s: &mut State) {
     s.bar = None;
     s.picker = false;
     s.picker_at = None;
+    s.recolor = None;
     s.esc_tool = None;
     s.hue_drag = false;
     s.hover = None;
@@ -1101,7 +1117,7 @@ fn cancel(ui: &mut Ui) {
 /// sem a moldura, a barra e o cursor).
 fn finish(ui: &mut Ui, action: ShotAction) {
     end_typing(ui);
-    let (sel, origin, form, bar, n, edit) = with(|s| (s.sel, s.origin, s.form, s.bar_id, s.items.iter().filter(|i| !matches!(i, Item::Moved { .. })).count(), s.edit));
+    let (sel, origin, form, bar, n, edit) = with(|s| (s.sel, s.origin, s.form, s.bar_id, s.items.iter().filter(|i| !matches!(i, Item::Moved { .. } | Item::Colored { .. })).count(), s.edit));
     let (Some(sel), Some(form)) = (sel, form) else { return };
     with(|s| {
         s.exporting = true;
@@ -1197,6 +1213,19 @@ fn text_mut(s: &mut State, memo: ComponentId) -> Option<&mut TextMark> {
     })
 }
 
+/// A cor marcada no seletor: a do texto que ele está colorindo ou a das próximas marcas.
+fn picker_color(s: &State) -> u32 {
+    s.recolor.and_then(|r| text_of(s, r.memo)).map_or(s.color, |t| t.color)
+}
+
+/// Fechado o seletor, a troca de cor do texto vira um passo do Desfazer (se a cor mudou).
+fn commit_recolor(s: &mut State) {
+    let Some(r) = s.recolor.take() else { return };
+    if text_of(s, r.memo).is_some_and(|t| t.color != r.from) {
+        s.items.push(Item::Colored { memo: r.memo, from: r.from });
+    }
+}
+
 /// O número entre o − e o +.
 fn size_label(s: &State) -> String {
     let size = match s.typing.and_then(|m| text_of(s, m)) {
@@ -1271,9 +1300,14 @@ fn layout_bar(s: &State) -> Option<Bar> {
         let below = if rect.bottom() + g + ph <= ch { rect.bottom() + g } else { rect.y - g - ph };
         let Some(at) = s.picker_at else { return (anchor.x.clamp(0.0, (cw - pw).max(0.0)), below) };
         let (px, py) = (at.x.clamp(0.0, (cw - pw).max(0.0)), at.y.clamp(0.0, (ch - ph).max(0.0)));
-        if RectF::new(px, py, pw, ph).intersects(rect) { (px, below) } else { (px, py) }
+        let free = |y: f32| y >= 0.0 && y + ph <= ch + 0.5 && !RectF::new(px, y, pw, ph).intersects(rect);
+        // Cobriria a barra: abre para cima do clique (como um menu); sem espaço, junto da barra.
+        // As cores de um texto abrem embaixo dele, ou em cima, para ele ficar à vista.
+        let spots = s.recolor.map_or([py, at.y - ph], |t| [t.rect.bottom() + g, t.rect.y - g - ph]);
+        let y = spots.into_iter().find(|&y| free(y)).unwrap_or(below);
+        (px, y)
     };
-    if s.picker && pointer {
+    if s.picker && pointer && s.recolor.is_none() {
         // Os ponteiros, em duas linhas de sete, e embaixo "Meus cursores do Windows".
         let (sw, g, p, cols, own_h) = (sx(k, 32.0), sx(k, 4.0), sx(k, 8.0), 7usize, sx(k, 28.0));
         let rows = pt::KINDS.len().div_ceil(cols) as f32;
@@ -1499,6 +1533,9 @@ fn edit_text(ui: &mut Ui, memo: ComponentId) {
 fn refresh_bar(ui: &mut Ui) {
     let (bar_id, old_tip, area) = with(|s| {
         let old_tip = layout_tip(s).map(|t| t.1);
+        if !s.picker && !s.hue_drag {
+            commit_recolor(s);
+        }
         s.bar = layout_bar(s);
         if s.bar.is_none() {
             s.picker = false;
@@ -1634,9 +1671,11 @@ fn paint_stage(canvas: &mut dyn Canvas, ctx: &PaintCtx<'_>) {
         let k = s.k;
         // A moldura do texto sendo digitado: arrastar por ela move o texto.
         if let Some(b) = s.text_box {
-            let dash = sx(k, 3.0).max(2.0);
-            canvas.stroke_rect(b.inflate(-0.5), sx(k, 3.0), &aylis::prelude::Stroke::new(Color::rgba(0x20, 0x20, 0x20, 200), 1.0));
-            canvas.stroke_rect(b.inflate(-0.5), sx(k, 3.0), &aylis::prelude::Stroke::new(Color::WHITE, 1.0).dashed(vec![dash, dash]));
+            // Traço e ponto, em verde: não se confunde com a borda da área.
+            let (w, dash) = (sx(k, 1.0).max(1.0), sx(k, 2.0).max(2.0));
+            let edge = b.inflate(-w / 2.0);
+            canvas.stroke_rect(edge, sx(k, 3.0), &aylis::prelude::Stroke::new(Color::rgba(0x20, 0x20, 0x20, 200), w));
+            canvas.stroke_rect(edge, sx(k, 3.0), &aylis::prelude::Stroke::new(Color::rgb(0x34, 0xD3, 0x99), w).dashed(vec![dash * 4.0, dash * 1.5, dash, dash * 1.5]));
         }
         // A borda tracejada por fora da área: um fio escuro com traços brancos.
         let edge = r.inflate(0.5);
@@ -1767,7 +1806,7 @@ fn paint_bar(canvas: &mut dyn Canvas, ctx: &PaintCtx<'_>) {
                 ShotButton::Size => canvas.draw_text(&size, *r, &text_style(sx(k, 13.0), 0xFFDD_DDDD, TextAlign::Center)),
                 ShotButton::Color(i) => {
                     // A escolhida com moldura branca; as outras, um fio cinza.
-                    let on = an::PALETTE[i] == s.color;
+                    let on = an::PALETTE[i] == picker_color(&s);
                     let ring = if on || hov { sx(k, 2.0) } else { 1.0 };
                     canvas.fill_rect(r.inflate(ring), 0.0, &solid(if on { WHITE } else if hov { 0xFFA0_A0A0 } else { 0xFF60_6060 }));
                     canvas.fill_rect(*r, 0.0, &solid(an::PALETTE[i]));
@@ -1840,7 +1879,7 @@ fn new_text(ui: &mut Ui, p: PointF) {
             return;
         }
     };
-    for (prop, on) in [("plain", true), ("spellcheck", false), ("wrap", false), ("autocomplete", false)] {
+    for (prop, on) in [("plain", true), ("spellcheck", false), ("wrap", false), ("autocomplete", false), ("text_menu", false)] {
         let _ = ui.set_prop(memo, prop, on);
     }
     if let Some(cb) = ui.control_mut(memo) {
@@ -1892,7 +1931,9 @@ fn text_entered(ui: &mut Ui, memo: ComponentId) {
 fn finish_text(ui: &mut Ui, memo: ComponentId) {
     let _ = ui.set_prop(memo, "sel_length", 0i64);
     let _ = ui.set_prop(memo, "hit_test", false);
-    let empty = memo_text(ui, memo).trim().is_empty();
+    // Só o texto lido e vazio sai: no meio de um evento do próprio Memo não dá para ler, e um
+    // texto escrito não pode sumir por isso.
+    let empty = matches!(ui.get_prop(memo, "text"), Ok(PropValue::String(t)) if t.trim().is_empty());
     with(|s| {
         if s.typing == Some(memo) {
             s.typing = None;
@@ -1900,7 +1941,7 @@ fn finish_text(ui: &mut Ui, memo: ComponentId) {
         if empty {
             s.items.retain(|i| match i {
                 Item::Text(t) => t.memo != memo,
-                Item::Moved { memo: m, .. } => *m != memo,
+                Item::Moved { memo: m, .. } | Item::Colored { memo: m, .. } => *m != memo,
                 Item::Mark(_) => true,
             });
         }
@@ -1941,6 +1982,14 @@ fn wire_memo(ui: &mut Ui, memo: ComponentId) {
             refresh_bar(ui);
         }
     });
+    // Digitando, o mouse é do Memo: o botão direito nele abre as cores, como no palco.
+    on(ui, memo, "on_pointer_up", move |ui, _, args| {
+        if let (EventArgs::Pointer(e), Some(r)) = (args, memo_rect(ui, memo)) {
+            if e.button == PointerButton::Secondary {
+                right_click(ui, PointF::new(r.x + e.position.x, r.y + e.position.y));
+            }
+        }
+    });
     // O Memo cresce com o texto e com o tamanho da fonte: a moldura vai junto.
     on(ui, memo, "on_resize", |ui, _, _| update_text_box(ui));
     on(ui, memo, "on_wheel", |ui, _, args| {
@@ -1954,11 +2003,15 @@ fn wire_memo(ui: &mut Ui, memo: ComponentId) {
 // Ações
 // ---------------------------------------------------------------------------
 
-/// A cor das próximas marcas, e a do texto sendo digitado, que continua.
+/// A cor das próximas marcas, e a do texto sendo digitado, que continua. Com o seletor aberto
+/// num texto já escrito, só a dele.
 fn set_color(ui: &mut Ui, c: u32) {
     let text = with(|s| {
-        s.color = c;
-        let m = s.typing?;
+        let other = s.recolor.map(|r| r.memo).filter(|&m| s.typing != Some(m));
+        if other.is_none() {
+            s.color = c;
+        }
+        let m = other.or(s.typing)?;
         let t = text_mut(s, m)?;
         t.color = c;
         Some(*t)
@@ -2000,6 +2053,16 @@ fn undo(ui: &mut Ui) {
         Some(Item::Moved { memo, dx, dy }) => {
             if let Some((x, y)) = ui.control(memo).map(|c| (c.left(), c.top())) {
                 put_text(ui, memo, x - dx, y - dy);
+            }
+        }
+        Some(Item::Colored { memo, from }) => {
+            let text = with(|s| {
+                let t = text_mut(s, memo)?;
+                t.color = from;
+                Some(*t)
+            });
+            if let Some(t) = text {
+                style_memo(ui, &t);
             }
         }
         None => {}
@@ -2171,6 +2234,28 @@ fn release_tool(ui: &mut Ui) {
     if let Some(p) = p {
         set_cursor(ui, cursor_at(p));
     }
+}
+
+/// O botão direito em `p` (form), com a área escolhida: abre o seletor ali, ou leva para ali o
+/// que está aberto. Num texto (ou na moldura do que era digitado), as cores são as dele, e a
+/// digitação nele continua. No meio de um arrasto, nada.
+fn right_click(ui: &mut Ui, p: PointF) {
+    let busy = with(|s| s.anchor.is_some() || s.drawing.is_some() || s.stroke.is_some() || s.adjust.is_some() || s.text_grab.is_some() || s.hue_drag);
+    if busy {
+        return;
+    }
+    let framed = with(|s| s.left.take()).filter(|(m, b)| b.contains(p) && ui.contains(*m)).map(|(m, _)| m);
+    let memo = framed.or_else(|| text_under(ui, p));
+    if memo.is_none() || with(|s| s.typing) != memo {
+        end_typing(ui);
+    }
+    let rect = memo.and_then(|m| memo_rect(ui, m));
+    with(|s| {
+        // As cores de outro texto ainda abertas: a troca dele termina aqui.
+        commit_recolor(s);
+        s.recolor = memo.zip(rect).and_then(|(memo, rect)| Some(Recolor { memo, from: text_of(s, memo)?.color, rect: rect.inflate(sx(s.k, 6.0)) }));
+    });
+    open_picker_at(ui, p);
 }
 
 /// O clique com o botão direito numa área escolhida: o seletor de cores abre ali.
@@ -2514,12 +2599,8 @@ fn stage_up(ui: &mut Ui, e: &PointerEvent) {
     log_pointer("soltou", e);
     if e.button == PointerButton::Secondary {
         // Com a área escolhida, o botão direito abre o seletor de cores ali.
-        let (editing, busy) = with(|s| (s.editing && s.sel.is_some(), s.anchor.is_some() || s.drawing.is_some() || s.stroke.is_some() || s.adjust.is_some() || s.text_grab.is_some() || s.hue_drag));
-        if editing {
-            if !busy {
-                end_typing(ui);
-                open_picker_at(ui, e.position);
-            }
+        if with(|s| s.editing && s.sel.is_some()) {
+            right_click(ui, e.position);
             return;
         }
         // Escolhendo a área (no print), cancela; na janela do NoOBS, não joga a edição fora.
@@ -2657,7 +2738,16 @@ fn bar_move(ui: &mut Ui, e: &PointerEvent) {
     set_hover(ui, b);
 }
 
-fn bar_up(ui: &mut Ui, _e: &PointerEvent) {
+fn bar_up(ui: &mut Ui, e: &PointerEvent) {
+    if e.button == PointerButton::Secondary {
+        // O controle da barra cobre também o vão até o seletor aberto: ali é como no palco.
+        let p = bar_point(e.position);
+        let gap = with(|s| s.bar.as_ref().is_some_and(|b| !b.rect.contains(p) && b.picker.is_some_and(|r| !r.contains(p))));
+        if gap {
+            right_click(ui, p);
+        }
+        return;
+    }
     if with(|s| std::mem::replace(&mut s.hue_drag, false)) {
         with(|s| s.picker = false);
         refresh_bar(ui);
