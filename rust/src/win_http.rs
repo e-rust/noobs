@@ -1,28 +1,16 @@
-//! Cliente HTTP mínimo sobre o WinHTTP, compartilhado pela transcrição (servidor
-//! remoto e servidor local) e pelo download do motor local.
+//! HTTP do atualizador e do motor local de transcrição (o download dele e os pedidos ao
+//! servidor em 127.0.0.1), pelo provedor HTTP do Aylis (o ureq), numa API bloqueante: quem
+//! chama já está numa worker. O nome do módulo é do tempo do WinHTTP.
 //!
-//! Existe em vez de uma crate HTTP por dois motivos:
-//! * a ESPERA PELA RESPOSTA depois do envio precisa de ajuste
-//!   (`WINHTTP_OPTION_RECEIVE_RESPONSE_TIMEOUT`, que o Windows fixa em 90 s) — sem
-//!   ele, um bloco lento do modelo local virava "Error sending data (12002)";
-//! * o cancelamento precisa fechar o handle do pedido em voo DE OUTRA THREAD, para a
-//!   chamada síncrona voltar com erro na hora ([`AbortSlot`]).
-//!
-//! Segue redirecionamentos sozinho (GitHub e HuggingFace respondem 302 para a CDN) e
-//! usa o proxy do sistema, exceto quando `proxy = false` (127.0.0.1).
+//! Segue redirecionamentos (GitHub e HuggingFace respondem 302 para a CDN) e usa o proxy do
+//! sistema, exceto com `proxy = false` (127.0.0.1). Os certificados são conferidos pelo
+//! sistema (o `system_roots` do projeto), como o WinHTTP fazia.
 
-use std::ffi::c_void;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
 
-use windows::core::PCWSTR;
-use windows::Win32::Networking::WinHttp::{
-    WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryDataAvailable, WinHttpQueryHeaders, WinHttpReadData,
-    WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetOption, WinHttpSetTimeouts, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-    WINHTTP_ACCESS_TYPE_NO_PROXY, WINHTTP_FLAG_SECURE, WINHTTP_OPEN_REQUEST_FLAGS, WINHTTP_OPTION_RECEIVE_RESPONSE_TIMEOUT,
-    WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
-};
-
-use crate::win::wide;
+use aylis::core::providers::{HttpCancel, HttpProvider, HttpProxy, HttpRequest, HttpStreamEvent, HTTP_CANCELLED};
+use aylis::providers::net::{http_blocking, AylisHttpProvider};
 
 #[derive(Debug, Clone, Copy)]
 pub struct Timeouts {
@@ -51,87 +39,41 @@ impl Response {
 }
 
 /// Falha de transporte (nem chegou resposta): conexão recusada, tempo esgotado,
-/// cancelamento. `code` = erro do WinHTTP (12002 = tempo esgotado), 0 = abortado.
+/// cancelamento (`stage` = `abort`).
 #[derive(Debug, Clone)]
 pub struct HttpError {
     pub stage: &'static str,
-    pub code: u32,
-    /// Limite que estourou, para a mensagem (só vale com 12002).
-    pub limit_ms: i32,
+    /// O motivo, como o provedor do Aylis contou.
+    pub detail: String,
 }
 
 impl std::fmt::Display for HttpError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if self.code == 12002 {
-            write!(f, "{}: tempo esgotado ({} s, WinHTTP 12002)", self.stage, self.limit_ms / 1000)
-        } else {
-            write!(f, "{}: WinHTTP {}", self.stage, self.code)
-        }
+        write!(f, "{}: {}", self.stage, self.detail)
     }
 }
 
-/// Handle do pedido em voo, visível a outra thread para o cancelamento. Quem fecha é
-/// UM só — o dono ao terminar ou o `abort` —, decidido sob o lock (fechar duas vezes
-/// seria handle inválido).
-#[derive(Default)]
-pub struct AbortSlot(Mutex<Option<usize>>);
+/// O pedido em voo, para cancelar de outra thread.
+pub struct AbortSlot(Mutex<Option<HttpCancel>>);
 
 impl AbortSlot {
     pub const fn new() -> Self {
         Self(Mutex::new(None))
     }
 
-    /// Fecha o pedido em voo, se houver. `true` = havia.
+    /// Cancela o pedido em voo, se houver. `true` = havia.
     pub fn abort(&self) -> bool {
-        let mut g = self.0.lock().unwrap();
-        match g.take() {
-            Some(h) => {
-                unsafe {
-                    let _ = WinHttpCloseHandle(h as *mut c_void);
-                }
+        match self.0.lock().unwrap_or_else(|p| p.into_inner()).take() {
+            Some(cancel) => {
+                cancel.cancel();
                 true
             }
             None => false,
         }
     }
-}
 
-struct Handle(*mut c_void);
-
-impl Drop for Handle {
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            unsafe {
-                let _ = WinHttpCloseHandle(self.0);
-            }
-        }
-    }
-}
-
-/// O pedido, registrado no [`AbortSlot`] enquanto vive.
-struct ReqGuard<'a> {
-    h: *mut c_void,
-    slot: Option<&'a AbortSlot>,
-}
-
-impl Drop for ReqGuard<'_> {
-    fn drop(&mut self) {
-        match self.slot {
-            Some(slot) => {
-                let mut g = slot.0.lock().unwrap();
-                // Se o abort já fechou o handle ele tirou o registro: fechar de novo
-                // seria handle inválido.
-                if *g == Some(self.h as usize) {
-                    *g = None;
-                    unsafe {
-                        let _ = WinHttpCloseHandle(self.h);
-                    }
-                }
-            }
-            None => unsafe {
-                let _ = WinHttpCloseHandle(self.h);
-            },
-        }
+    fn set(&self, cancel: Option<HttpCancel>) {
+        *self.0.lock().unwrap_or_else(|p| p.into_inner()) = cancel;
     }
 }
 
@@ -177,167 +119,165 @@ impl<'a> Request<'a> {
     }
 }
 
-struct Parsed {
-    secure: bool,
-    host: String,
-    port: u16,
-    path: String,
+fn error(stage: &'static str, detail: impl Into<String>) -> HttpError {
+    HttpError { stage, detail: detail.into() }
 }
 
-fn parse_url(url: &str) -> Option<Parsed> {
-    let (secure, rest) = if let Some(r) = url.strip_prefix("https://") {
-        (true, r)
-    } else if let Some(r) = url.strip_prefix("http://") {
-        (false, r)
-    } else {
-        return None;
-    };
-    let (authority, path) = match rest.find(['/', '?']) {
-        Some(i) if rest.as_bytes()[i] == b'/' => (&rest[..i], rest[i..].to_owned()),
-        Some(i) => (&rest[..i], format!("/{}", &rest[i..])),
-        None => (rest, "/".to_owned()),
-    };
-    let (host, port) = match authority.rsplit_once(':') {
-        Some((h, p)) if !h.ends_with(']') || h.starts_with('[') => (h.to_owned(), p.parse::<u16>().ok()?),
-        _ => (authority.to_owned(), if secure { 443 } else { 80 }),
-    };
-    (!host.is_empty()).then_some(Parsed { secure, host, port, path })
-}
-
-fn fail(stage: &'static str, e: &windows::core::Error, limit_ms: i32) -> HttpError {
-    // HRESULT_FROM_WIN32: o código do WinHTTP fica nos 16 bits de baixo.
-    HttpError { stage, code: (e.code().0 as u32) & 0xFFFF, limit_ms }
-}
-
-/// Envia o pedido e recebe os cabeçalhos; `on_body` é chamado com cada pedaço do corpo
-/// (`false` = abortar). Devolve o status HTTP.
-fn run(req: &Request, on_body: &mut dyn FnMut(u32, &[u8]) -> bool) -> Result<u32, HttpError> {
-    let p = parse_url(req.url).ok_or(HttpError { stage: "URL", code: 0, limit_ms: 0 })?;
-    unsafe {
-        let access = if req.proxy { WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY } else { WINHTTP_ACCESS_TYPE_NO_PROXY };
-        let agent = wide("NoOBS");
-        let session = Handle(WinHttpOpen(PCWSTR(agent.as_ptr()), access, PCWSTR::null(), PCWSTR::null(), 0));
-        if session.0.is_null() {
-            return Err(HttpError { stage: "WinHttpOpen", code: windows::Win32::Foundation::GetLastError().0, limit_ms: 0 });
-        }
-        let t = req.timeouts;
-        // Resolução curta; a CONEXÃO acontece dentro do WinHttpSendRequest, e é ali que
-        // estoura um servidor vivo que parou de aceitar pedidos.
-        let _ = WinHttpSetTimeouts(session.0, 5000, t.connect_ms, t.send_ms, t.receive_ms);
-        let host = wide(&p.host);
-        let conn = Handle(WinHttpConnect(session.0, PCWSTR(host.as_ptr()), p.port, 0));
-        if conn.0.is_null() {
-            return Err(HttpError { stage: "WinHttpConnect", code: windows::Win32::Foundation::GetLastError().0, limit_ms: t.connect_ms });
-        }
-        let (verb, path) = (wide(req.method), wide(&p.path));
-        let flags = if p.secure { WINHTTP_FLAG_SECURE } else { WINHTTP_OPEN_REQUEST_FLAGS(0) };
-        let h = WinHttpOpenRequest(conn.0, PCWSTR(verb.as_ptr()), PCWSTR(path.as_ptr()), PCWSTR::null(), PCWSTR::null(), std::ptr::null(), flags);
-        if h.is_null() {
-            return Err(HttpError { stage: "WinHttpOpenRequest", code: windows::Win32::Foundation::GetLastError().0, limit_ms: t.connect_ms });
-        }
-        if let Some(slot) = req.abort {
-            *slot.0.lock().unwrap() = Some(h as usize);
-        }
-        let _req = ReqGuard { h, slot: req.abort };
-        let timeout = t.receive_ms as u32;
-        let _ = WinHttpSetOption(Some(h as *const c_void), WINHTTP_OPTION_RECEIVE_RESPONSE_TIMEOUT, Some(&timeout.to_le_bytes()));
-
-        let headers: String = req.headers.iter().map(|(k, v)| format!("{k}: {v}\r\n")).collect();
-        let headers_w: Vec<u16> = headers.encode_utf16().collect();
-        let len = req.body.len() as u32;
-        let optional = if req.body.is_empty() { None } else { Some(req.body.as_ptr() as *const c_void) };
-        let aborted = || HttpError { stage: "abort", code: 0, limit_ms: 0 };
-        let stage_err = |stage: &'static str, e: windows::core::Error, limit: i32| -> HttpError {
-            // Handle fechado por `AbortSlot::abort`: a falha é o cancelamento.
-            if let Some(slot) = req.abort {
-                if slot.0.lock().unwrap().is_none() {
-                    return aborted();
-                }
-            }
-            fail(stage, &e, limit)
-        };
-        WinHttpSendRequest(h, if headers_w.is_empty() { None } else { Some(&headers_w) }, optional, len, len, 0)
-            .map_err(|e| stage_err("WinHttpSendRequest", e, t.send_ms))?;
-        WinHttpReceiveResponse(h, std::ptr::null_mut()).map_err(|e| stage_err("WinHttpReceiveResponse", e, t.receive_ms))?;
-
-        let mut code = 0u32;
-        let mut code_len = std::mem::size_of::<u32>() as u32;
-        let status = if WinHttpQueryHeaders(
-            h,
-            WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-            PCWSTR::null(),
-            Some(&mut code as *mut u32 as *mut c_void),
-            &mut code_len,
-            std::ptr::null_mut(),
-        )
-        .is_ok()
-        {
-            code
-        } else {
-            0
-        };
-        let mut buf = Vec::new();
-        loop {
-            let mut avail = 0u32;
-            WinHttpQueryDataAvailable(h, &mut avail).map_err(|e| stage_err("WinHttpQueryDataAvailable", e, t.receive_ms))?;
-            if avail == 0 {
-                break;
-            }
-            buf.resize(avail as usize, 0);
-            let mut got = 0u32;
-            WinHttpReadData(h, buf.as_mut_ptr() as *mut c_void, avail, &mut got).map_err(|e| stage_err("WinHttpReadData", e, t.receive_ms))?;
-            if got == 0 {
-                break;
-            }
-            if !on_body(status, &buf[..got as usize]) {
-                return Err(aborted());
-            }
-        }
-        Ok(status)
-    }
+/// O pedido do Aylis: o prazo de conectar, o total (conectar + mandar + esperar), os
+/// redirecionamentos dos downloads e o `http://` do motor local, no 127.0.0.1.
+fn to_aylis(req: &Request, cancel: &HttpCancel) -> HttpRequest {
+    let t = req.timeouts;
+    let ms = |v: i32| v.max(0) as u32;
+    let mut r = HttpRequest::new(req.method, req.url);
+    r.headers = req.headers.clone();
+    r.body = req.body.to_vec();
+    r.connect_timeout_ms = ms(t.connect_ms);
+    r.timeout_ms = ms(t.connect_ms).saturating_add(ms(t.send_ms)).saturating_add(ms(t.receive_ms));
+    r.max_redirects = 10;
+    r.max_response_bytes = 256 * 1024 * 1024;
+    r.allow_http = true;
+    r.proxy = if req.proxy { HttpProxy::System } else { HttpProxy::None };
+    r.cancel = Some(cancel.clone());
+    r
 }
 
 /// Pedido completo: devolve status e corpo inteiro.
 pub fn request(req: &Request) -> Result<Response, HttpError> {
-    let mut body = Vec::new();
-    let status = run(req, &mut |_, chunk| {
-        body.extend_from_slice(chunk);
-        true
-    })?;
-    Ok(Response { status, body })
+    let cancel = HttpCancel::new();
+    if let Some(slot) = req.abort {
+        slot.set(Some(cancel.clone()));
+    }
+    let res = http_blocking(to_aylis(req, &cancel));
+    if let Some(slot) = req.abort {
+        slot.set(None);
+    }
+    match res {
+        Ok(r) => Ok(Response { status: u32::from(r.status), body: r.body }),
+        Err(e) if e == HTTP_CANCELLED => Err(error("abort", e)),
+        Err(e) => Err(error("conectar", e)),
+    }
 }
 
-/// Pedido com o corpo entregue em pedaços (download grande). `sink` recebe o status
-/// HTTP (já conhecido quando o primeiro pedaço chega — dá para não gravar corpo de
-/// erro) e devolve `false` para abortar. Devolve o status HTTP.
+/// Pedido com o corpo entregue em pedaços (download grande). `sink` recebe o status HTTP (já
+/// conhecido quando o primeiro pedaço chega: dá para não gravar corpo de erro) e devolve
+/// `false` para abortar (o erro `abort`). Devolve o status HTTP. O `receive_ms` é o maior
+/// silêncio entre pedaços, não o prazo do download inteiro.
 pub fn stream(req: &Request, sink: &mut dyn FnMut(u32, &[u8]) -> bool) -> Result<u32, HttpError> {
-    run(req, sink)
+    let cancel = HttpCancel::new();
+    if let Some(slot) = req.abort {
+        slot.set(Some(cancel.clone()));
+    }
+    // O `timeout_ms` vale até os cabeçalhos: conectar, mandar e a primeira resposta.
+    let r = to_aylis(req, &cancel);
+    let idle_ms = req.timeouts.receive_ms.max(0) as u32;
+    let stop = Arc::new(AtomicBool::new(false));
+    let (tx, rx) = mpsc::sync_channel::<HttpStreamEvent>(32);
+    let flag = stop.clone();
+    let handle = AylisHttpProvider::default().stream(
+        r,
+        idle_ms,
+        Box::new(move |ev| !flag.load(Ordering::SeqCst) && tx.send(ev).is_ok()),
+    );
+    let mut status = 0u32;
+    let result = loop {
+        match rx.recv() {
+            Ok(HttpStreamEvent::Open { status: s, .. }) => status = u32::from(s),
+            Ok(HttpStreamEvent::Data(chunk)) => {
+                if !sink(status, &chunk) {
+                    break Err(error("abort", "interrompido"));
+                }
+            }
+            Ok(HttpStreamEvent::Closed { reason }) if reason.is_empty() => break Ok(status),
+            Ok(HttpStreamEvent::Closed { reason }) => break Err(error(if status == 0 { "conectar" } else { "ler" }, reason)),
+            Err(_) => break Ok(status),
+        }
+    };
+    // Parar: o provedor vê o `false` no próximo evento, e soltar o `handle` fecha a conexão.
+    stop.store(true, Ordering::SeqCst);
+    cancel.cancel();
+    drop(rx);
+    drop(handle);
+    if let Some(slot) = req.abort {
+        slot.set(None);
+    }
+    result
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::time::{Duration, Instant};
 
+    /// Um servidor de um pedido só: espera `delay` e responde `body`.
+    fn serve(delay: Duration, status: &'static str, body: Vec<u8>) -> String {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/x?a=1", l.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (mut s, _) = l.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = s.read(&mut buf);
+            std::thread::sleep(delay);
+            let _ = write!(s, "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+            let _ = s.write_all(&body);
+        });
+        url
+    }
+
+    fn short(receive_ms: i32) -> Timeouts {
+        Timeouts { connect_ms: 300, send_ms: 300, receive_ms }
+    }
+
+    /// Um bloco lento do motor local: a resposta demora mais que os outros prazos.
     #[test]
-    fn url_com_porta_e_caminho() {
-        let p = parse_url("http://127.0.0.1:8000/jobs?x=1").unwrap();
-        assert_eq!((p.secure, p.host.as_str(), p.port, p.path.as_str()), (false, "127.0.0.1", 8000, "/jobs?x=1"));
+    fn espera_a_resposta_lenta() {
+        let url = serve(Duration::from_millis(1500), "200 OK", b"pronto".to_vec());
+        let r = request(&Request::new("GET", &url).no_proxy().timeouts(short(10_000))).unwrap();
+        assert_eq!((r.status, r.text().as_str()), (200, "pronto"));
     }
 
     #[test]
-    fn url_https_sem_caminho() {
-        let p = parse_url("https://huggingface.co").unwrap();
-        assert_eq!((p.secure, p.port, p.path.as_str()), (true, 443, "/"));
+    fn status_de_erro_e_resposta_e_o_prazo_e_erro() {
+        let url = serve(Duration::ZERO, "503 Service Unavailable", b"cheio".to_vec());
+        let r = request(&Request::new("GET", &url).no_proxy()).unwrap();
+        assert_eq!((r.status, r.text().as_str()), (503, "cheio"));
+        let url = serve(Duration::from_secs(5), "200 OK", Vec::new());
+        let t = Instant::now();
+        assert!(request(&Request::new("GET", &url).no_proxy().timeouts(short(300))).is_err());
+        assert!(t.elapsed() < Duration::from_secs(4));
+    }
+
+    /// O cancelamento de outra thread devolve o pedido na hora.
+    #[test]
+    fn cancelar_responde_na_hora() {
+        static SLOT: AbortSlot = AbortSlot::new();
+        let url = serve(Duration::from_secs(5), "200 OK", Vec::new());
+        std::thread::spawn(|| {
+            std::thread::sleep(Duration::from_millis(400));
+            assert!(SLOT.abort());
+        });
+        let t = Instant::now();
+        let e = request(&Request::new("GET", &url).no_proxy().abort_slot(&SLOT)).unwrap_err();
+        assert_eq!(e.stage, "abort");
+        assert!(t.elapsed() < Duration::from_secs(3));
+        assert!(!SLOT.abort());
     }
 
     #[test]
-    fn url_com_query_sem_barra() {
-        let p = parse_url("https://drive.usercontent.google.com?id=1").unwrap();
-        assert_eq!(p.path, "/?id=1");
-    }
-
-    #[test]
-    fn url_invalida() {
-        assert!(parse_url("ftp://x").is_none());
+    fn em_pedacos_entrega_tudo_e_para_quando_pedem() {
+        let data: Vec<u8> = (0..300_000u32).map(|i| i as u8).collect();
+        let url = serve(Duration::ZERO, "206 Partial Content", data.clone());
+        let mut got = Vec::new();
+        let status = stream(&Request::new("GET", &url).no_proxy(), &mut |s, c| {
+            assert_eq!(s, 206);
+            got.extend_from_slice(c);
+            true
+        });
+        assert_eq!(status.unwrap(), 206);
+        assert!(got == data);
+        let url = serve(Duration::ZERO, "200 OK", data);
+        let e = stream(&Request::new("GET", &url).no_proxy(), &mut |_, _| false).unwrap_err();
+        assert_eq!(e.stage, "abort");
     }
 }

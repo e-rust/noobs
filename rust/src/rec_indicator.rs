@@ -1,54 +1,44 @@
-//! Indicador NA TELA, excluído da própria gravação.
+//! Indicador NA TELA, excluído da própria gravação: o form `frmRecIndicator`.
 //!
-//! Uma janelinha overlay (topmost, layered) com uma bolinha e um tempo, em
-//! dois estados que nunca coexistem (o buffer para enquanto a gravação manual
-//! roda):
+//! Uma janelinha sempre por cima com uma bolinha e um tempo, em dois estados que nunca
+//! coexistem (o buffer para enquanto a gravação manual roda):
 //! * [`Mode::Recording`] — bolinha VERMELHA pulsando + tempo gravado;
 //!   pausada, duas barras âmbar fixas e o tempo parado. Clicar para.
 //! * [`Mode::Buffer`] — bolinha VERDE fixa + "guardado / teto". Clicar salva.
 //!   Não pulsa de propósito: de canto de olho, confundir "guardando na RAM"
 //!   com "gravando em disco" é o erro caro.
 //!
-//! O truque é `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)`: o usuário vê,
-//! a captura (WGC/DXGI) mostra o desktop atrás. Exige Windows 10 2004+; se
-//! falhar, NÃO mostra — senão apareceria dentro da gravação.
+//! O truque é o `capture_excluded` do `WindowSettings` do form: o usuário vê, a captura
+//! mostra o desktop atrás. Exige Windows 10 2004+; sem isso (e no Linux, onde nenhum sistema
+//! tira uma janela da gravação) NÃO mostra — senão apareceria dentro da gravação.
 //!
 //! Com app em TELA CHEIA na frente fica escondido: uma janela por cima tira o
 //! jogo da apresentação direta e custa ~40% de FPS (medido). O tique de 500 ms
-//! o traz de volta quando o jogo sai da frente.
+//! o traz de volta quando o jogo sai da frente. Essa detecção é nossa (Win32): a do Aylis
+//! conta também qualquer janela sempre-por-cima do tamanho do monitor (veja
+//! [`fullscreen_app_active`]).
 //!
-//! Main thread (depende do loop do `ui::run` para pintar e para o timer).
+//! Main thread. Quem chama não tem o `Ui`: o estado muda na hora e a janela o acompanha na
+//! fila da tela ([`sync`]).
 
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
-use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::*;
-use windows::Win32::Graphics::GdiPlus::{
-    GdipCreateFromHDC, GdipCreateSolidFill, GdipDeleteBrush, GdipDeleteGraphics, GdipFillEllipse,
-    GdipSetSmoothingMode, GdiplusStartup, GdiplusStartupInput, GpBrush, GpGraphics, GpSolidFill,
-    SmoothingModeAntiAlias,
-};
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Threading::GetCurrentProcessId;
-use windows::Win32::UI::HiDpi::GetDpiForSystem;
-use windows::Win32::UI::Shell::{SHQueryUserNotificationState, QUNS_RUNNING_D3D_FULL_SCREEN};
-use windows::Win32::UI::WindowsAndMessaging::*;
+use aylis::core::{WindowCommand, WindowPlacement};
+use aylis::prelude::*;
 
+use crate::generated::{FrmRecIndicator, FrmRecIndicatorComponents};
 use crate::log;
 
-const CLASS_NAME: PCWSTR = w!("TNoOBSRecIndicator");
-const TIMER_ID: usize = 1;
 /// Pulso da bolinha (1 Hz) + reavalia tempo e tela cheia.
-const TICK_MS: u32 = 500;
+const TICK_MS: u64 = 500;
 /// Distância do canto, em px lógicos.
-const MARGIN_DIP: i32 = 24;
+const MARGIN: f32 = 24.0;
 /// Largura do pill na gravação; o do buffer cabe "12:34 / 60:00".
-const W_DIP: i32 = 116;
-const W_BUF_DIP: i32 = 140;
-const H_DIP: i32 = 34;
+const W_REC: f32 = 116.0;
+const W_BUFFER: f32 = 140.0;
+const H: f32 = 34.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Corner {
@@ -75,12 +65,17 @@ pub enum Mode {
 }
 
 struct State {
-    hwnd: Option<HWND>,
+    /// Pedido na tela (a janela o acompanha na fila da tela).
+    active: bool,
+    /// Muda a cada vez que ele aparece: o tique da vez anterior para sozinho.
+    turn: u32,
+    form: Option<FrmRecIndicatorComponents>,
+    /// A janela já foi aberta (com um jogo na frente, ela só abre quando ele sai).
+    shown: bool,
     start: Instant,
     corner: Corner,
+    opacity: i32,
     dot_on: bool,
-    registered: bool,
-    dpi: i32,
     mode: Mode,
     max_sec: i32,
     clickable: bool,
@@ -89,24 +84,24 @@ struct State {
     /// Pausada (só na gravação): o tempo para em `pause_at`.
     pause_at: Option<Instant>,
     on_click: Option<fn()>,
-    gdiplus_token: usize,
 }
 
 thread_local! {
     static S: RefCell<State> = RefCell::new(State {
-        hwnd: None,
+        active: false,
+        turn: 0,
+        form: None,
+        shown: false,
         start: Instant::now(),
         corner: Corner::TopRight,
+        opacity: 100,
         dot_on: true,
-        registered: false,
-        dpi: 96,
         mode: Mode::Recording,
         max_sec: 0,
         clickable: true,
         fullscreen_hidden: false,
         pause_at: None,
         on_click: None,
-        gdiplus_token: 0,
     });
 }
 
@@ -122,19 +117,42 @@ pub fn set_fullscreen_detect(enabled: bool) {
     FULLSCREEN_DETECT.store(enabled, Ordering::SeqCst);
 }
 
-/// Disparado (na main, DENTRO do `WndProc` do overlay) no clique. O bridge
+/// Disparado (na main, dentro do evento do form) no clique. O bridge
 /// decide pelo estado — parar ou salvar — e age DIFERIDO.
 pub fn set_on_click(f: fn()) {
     with(|s| s.on_click = Some(f));
 }
 
+/// O form é o indicador? (Os avisos do app não vão para dentro dele: `app_view::show_toast`.)
+pub fn is_form(form: ComponentId) -> bool {
+    with(|s| s.form.is_some_and(|f| f.form.id == form))
+}
+
+/// O programa da frente está em tela cheia (sem como saber aqui: não).
+#[cfg(not(windows))]
+pub fn fullscreen_app_active() -> bool {
+    false
+}
+
+#[cfg(not(windows))]
+pub fn foreground_desc() -> String {
+    String::new()
+}
+
 /// App em TELA CHEIA na frente? (jogo, inclusive sem borda; vídeo em tela
 /// cheia). Qualquer thread. Tela cheia = a janela EM FOCO cobre o monitor
-/// inteiro, ou D3D exclusivo. NÃO o `QUNS_BUSY`: ele conta qualquer janela
-/// sempre-por-cima do tamanho do monitor — um app de marca d'água deixava o
-/// indicador sumido e as prévias congeladas para sempre. Marca d'água nunca
-/// tem o foco; jogo sempre tem.
+/// inteiro, ou D3D exclusivo. NÃO o `QUNS_BUSY` (que o `foreground_fullscreen` do Aylis
+/// conta): ele vale para qualquer janela sempre-por-cima do tamanho do monitor — um app de
+/// marca d'água deixava o indicador sumido e as prévias congeladas para sempre. Marca d'água
+/// nunca tem o foco; jogo sempre tem.
+#[cfg(windows)]
 pub fn fullscreen_app_active() -> bool {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONULL};
+    use windows::Win32::System::Threading::GetCurrentProcessId;
+    use windows::Win32::UI::Shell::{SHQueryUserNotificationState, QUNS_RUNNING_D3D_FULL_SCREEN};
+    use windows::Win32::UI::WindowsAndMessaging::*;
+
     if !FULLSCREEN_DETECT.load(Ordering::SeqCst) {
         return false;
     }
@@ -151,11 +169,12 @@ pub fn fullscreen_app_active() -> bool {
         if pid == GetCurrentProcessId() {
             return false;
         }
-        // Área de trabalho e barra de tarefas também são do tamanho do monitor.
+        // A área de trabalho, a barra de tarefas e as prévias dela (as do Windows 11, com o foco
+        // enquanto aparecem) também são do tamanho do monitor.
         let mut cls = [0u16; 64];
         let n = GetClassNameW(fg, &mut cls) as usize;
         let cls = String::from_utf16_lossy(&cls[..n]);
-        if ["Progman", "WorkerW", "Shell_TrayWnd"].iter().any(|c| cls.eq_ignore_ascii_case(c)) {
+        if ["Progman", "WorkerW", "Shell_TrayWnd", "XamlExplorerHostIslandWindow"].iter().any(|c| cls.eq_ignore_ascii_case(c)) {
             return false;
         }
         // Maximizada com barra de título: com a barra de tarefas oculta ela
@@ -182,7 +201,10 @@ pub fn fullscreen_app_active() -> bool {
 
 /// A janela em foco, pro log (`classe "título" WxH`): quem foi tomado por
 /// tela cheia.
+#[cfg(windows)]
 pub fn foreground_desc() -> String {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetForegroundWindow, GetWindowRect, GetWindowTextW};
     unsafe {
         let fg = GetForegroundWindow();
         if fg.0.is_null() {
@@ -206,21 +228,14 @@ pub fn foreground_desc() -> String {
     }
 }
 
-/// 20..100% → alfa 51..255 (abaixo de 20% seria invisível demais).
-fn opacity_to_alpha(pct: i32) -> u8 {
-    mul_div(pct.clamp(20, 100), 255, 100) as u8
+/// O sistema tira uma janela da captura (o `capture_excluded`): Windows 10 2004 ou mais novo.
+fn capture_exclusion() -> bool {
+    crate::win::windows_build() >= 19041
 }
 
-/// `MulDiv` do Win32: arredonda ao inteiro mais
-/// próximo em vez de truncar — em 120 DPI, 6 px lógicos são 8, não 7.
-fn mul_div(v: i32, num: i32, den: i32) -> i32 {
-    let p = v as i64 * num as i64;
-    let half = den as i64 / 2;
-    (if p >= 0 { (p + half) / den as i64 } else { (p - half) / den as i64 }) as i32
-}
-
-fn sx(dpi: i32, v: i32) -> i32 {
-    mul_div(v, dpi, 96)
+/// 20..100% → 0,2..1 (abaixo de 20% seria invisível demais).
+fn opacity(pct: i32) -> f64 {
+    f64::from(pct.clamp(20, 100)) / 100.0
 }
 
 fn elapsed_str(s: &State) -> String {
@@ -239,352 +254,278 @@ fn held_str(s: &State) -> String {
     format!("{}:{:02} / {}:{:02}", secs / 60, secs % 60, max / 60, max % 60)
 }
 
-/// GDI+ só para a bolinha com antialiasing (o `Ellipse` do GDI serrilha).
-/// Iniciado sob demanda; `false` = indisponível (cai no GDI).
-pub(crate) fn ensure_gdiplus() -> bool {
-    if with(|s| s.gdiplus_token) != 0 {
-        return true;
-    }
-    let input = GdiplusStartupInput { GdiplusVersion: 1, ..Default::default() };
-    let mut token = 0usize;
-    let ok = unsafe { GdiplusStartup(&mut token, &input, std::ptr::null_mut()) }.0 == 0;
-    if ok {
-        with(|s| s.gdiplus_token = token);
-    }
-    ok
-}
-
-fn fill_circle_aa(dc: HDC, cx: i32, cy: i32, rad: i32, (r, g, b): (u8, u8, u8)) -> bool {
-    if !ensure_gdiplus() {
-        return false;
-    }
-    unsafe {
-        let mut gfx: *mut GpGraphics = std::ptr::null_mut();
-        if GdipCreateFromHDC(dc, &mut gfx).0 != 0 {
-            return false;
-        }
-        let _ = GdipSetSmoothingMode(gfx, SmoothingModeAntiAlias);
-        let argb = 0xFF00_0000 | (r as u32) << 16 | (g as u32) << 8 | b as u32;
-        let mut brush: *mut GpSolidFill = std::ptr::null_mut();
-        let ok = GdipCreateSolidFill(argb, &mut brush).0 == 0;
-        if ok {
-            let _ = GdipFillEllipse(gfx, brush as *mut GpBrush, (cx - rad) as f32, (cy - rad) as f32, (2 * rad) as f32, (2 * rad) as f32);
-            let _ = GdipDeleteBrush(brush as *mut GpBrush);
-        }
-        let _ = GdipDeleteGraphics(gfx);
-        ok
+/// Onde a janela de `w`×`h` px fica: o canto da área de trabalho `(x, y, largura, altura)`.
+fn place_at(corner: Corner, (wx, wy, ww, wh): (i32, i32, i32, i32), w: i32, h: i32, margin: i32) -> (i32, i32) {
+    let (left, top) = (wx + margin, wy + margin);
+    let (right, bottom) = (wx + ww - w - margin, wy + wh - h - margin);
+    match corner {
+        Corner::TopLeft => (left, top),
+        Corner::BottomLeft => (left, bottom),
+        Corner::BottomRight => (right, bottom),
+        Corner::TopRight => (right, top),
     }
 }
 
-fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
-    COLORREF(r as u32 | (g as u32) << 8 | (b as u32) << 16)
+/// O lugar da janela no monitor PRINCIPAL (sem a barra de tarefas), em pixels físicos.
+fn target(ui: &Ui, corner: Corner, w: f32) -> WindowPlacement {
+    let k = ui.system_scale().max(1.0) as f32;
+    let (pw, ph) = ((w * k).round() as i32, (H * k).round() as i32);
+    let mons = ui.monitors();
+    let work = mons.iter().find(|m| m.primary).or(mons.first()).map_or((0, 0, 1280, 720), |m| (m.work_x, m.work_y, m.work_width as i32, m.work_height as i32));
+    let (x, y) = place_at(corner, work, pw, ph, (MARGIN * k).round() as i32);
+    WindowPlacement { x, y, width: pw as u32, height: ph as u32, ..Default::default() }
 }
 
-fn paint_to(dc: HDC, w: i32, h: i32) {
-    let (mode, dot_on, paused, dpi, text) = with(|s| {
-        let text = if s.mode == Mode::Buffer { held_str(s) } else { elapsed_str(s) };
-        (s.mode, s.dot_on, s.pause_at.is_some(), s.dpi, text)
-    });
-    unsafe {
-        // Fundo escuro do pill (os cantos vêm do SetWindowRgn).
-        let bg = CreateSolidBrush(rgb(24, 24, 27));
-        FillRect(dc, &RECT { left: 0, top: 0, right: w, bottom: h }, bg);
-        let _ = DeleteObject(HGDIOBJ(bg.0));
-
-        let dot = match (mode, dot_on) {
-            (Mode::Buffer, _) => (16, 185, 129),
-            (_, true) => (240, 62, 62),
-            (_, false) => (110, 34, 34),
-        };
-        let (rad, cx, cy) = (sx(dpi, 6), sx(dpi, 17), h / 2);
-        if paused && mode == Mode::Recording {
-            // Pausada: duas barras âmbar FIXAS (pulsar diria "gravando").
-            let b = CreateSolidBrush(rgb(245, 158, 11));
-            FillRect(dc, &RECT { left: cx - rad, top: cy - rad, right: cx - rad + sx(dpi, 4), bottom: cy + rad }, b);
-            FillRect(dc, &RECT { left: cx + rad - sx(dpi, 4), top: cy - rad, right: cx + rad, bottom: cy + rad }, b);
-            let _ = DeleteObject(HGDIOBJ(b.0));
-        } else if !fill_circle_aa(dc, cx, cy, rad, dot) {
-            let b = CreateSolidBrush(rgb(dot.0, dot.1, dot.2));
-            let ob = SelectObject(dc, HGDIOBJ(b.0));
-            let op = SelectObject(dc, GetStockObject(NULL_PEN));
-            let _ = Ellipse(dc, cx - rad, cy - rad, cx + rad, cy + rad);
-            SelectObject(dc, ob);
-            SelectObject(dc, op);
-            let _ = DeleteObject(HGDIOBJ(b.0));
-        }
-
-        let font = CreateFontW(-sx(dpi, 15), 0, 0, 0, FW_SEMIBOLD.0 as i32, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
-            CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, (DEFAULT_PITCH.0 | FF_DONTCARE.0) as u32, w!("Segoe UI"));
-        let of = SelectObject(dc, HGDIOBJ(font.0));
-        SetBkMode(dc, TRANSPARENT);
-        SetTextColor(dc, rgb(240, 240, 240));
-        let mut r = RECT { left: cx + rad + sx(dpi, 8), top: 0, right: w - sx(dpi, 6), bottom: h };
-        let mut t: Vec<u16> = text.encode_utf16().collect();
-        DrawTextW(dc, &mut t, &mut r, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
-        SelectObject(dc, of);
-        let _ = DeleteObject(HGDIOBJ(font.0));
+fn set(ui: &mut Ui, id: ComponentId, prop: &str, value: impl Into<PropValue>) {
+    if let Err(e) = ui.set_prop(id, prop, value) {
+        log!("RecIndicator: {prop} nao mudou ({e}).");
     }
 }
 
-/// `WM_PAINT` com double buffer, para o repaint de 500 ms não piscar.
-fn do_paint(hwnd: HWND) {
-    unsafe {
-        let mut ps = PAINTSTRUCT::default();
-        let dc = BeginPaint(hwnd, &mut ps);
-        let mut rc = RECT::default();
-        let _ = GetClientRect(hwnd, &mut rc);
-        let (w, h) = (rc.right, rc.bottom);
-        let mem = CreateCompatibleDC(Some(dc));
-        let bmp = CreateCompatibleBitmap(dc, w, h);
-        let old = SelectObject(mem, HGDIOBJ(bmp.0));
-        paint_to(mem, w, h);
-        let _ = BitBlt(dc, 0, 0, w, h, Some(mem), 0, 0, SRCCOPY);
-        SelectObject(mem, old);
-        let _ = DeleteObject(HGDIOBJ(bmp.0));
-        let _ = DeleteDC(mem);
-        let _ = EndPaint(hwnd, &ps);
-    }
-}
-
-/// Esconde com tela cheia na frente, volta quando ela sai. Só na TRANSIÇÃO.
-fn sync_fullscreen(hwnd: HWND) {
-    let fs = fullscreen_app_active();
-    if with(|s| std::mem::replace(&mut s.fullscreen_hidden, fs) == fs) {
+/// A janela acompanha o estado: abre, muda de lugar, de modo e de opções, ou fecha.
+fn sync(ui: &mut Ui) {
+    if !with(|s| s.active) {
+        close(ui);
         return;
     }
-    unsafe {
-        if fs {
-            let _ = ShowWindow(hwnd, SW_HIDE);
-            log::log("WinRecIndicator: escondido (app em tela cheia em primeiro plano).");
-        } else {
-            let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
-            log::log("WinRecIndicator: de volta (sem app em tela cheia).");
+    let f = match with(|s| s.form).filter(|f| ui.contains(f.form.id)) {
+        Some(f) => f,
+        None => match create(ui) {
+            Ok(f) => f,
+            Err(e) => {
+                log!("RecIndicator: o form nao abriu ({e}).");
+                with(|s| s.active = false);
+                return;
+            }
+        },
+    };
+    let (mode, corner, pct, clickable) = with(|s| (s.mode, s.corner, s.opacity, s.clickable));
+    let w = if mode == Mode::Buffer { W_BUFFER } else { W_REC };
+    let at = target(ui, corner, w);
+    set(ui, f.pnlRec.id, "opacity", opacity(pct));
+    set(ui, f.wsRec.id, "click_through", !clickable);
+    refresh(ui, f);
+    let fs = fullscreen_app_active();
+    let was = with(|s| std::mem::replace(&mut s.fullscreen_hidden, fs));
+    if fs {
+        // Com jogo em tela cheia continua ESCONDIDA: salvar ou trocar de modo não a traz por
+        // cima dele; quando ele sai, o tique a mostra no lugar.
+        if !was {
+            log!("RecIndicator: escondido (app em tela cheia: {}).", foreground_desc());
+            hide_window(ui, f.form.id);
         }
+        return;
     }
+    put(ui, f, w, at);
 }
 
-extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    match msg {
-        WM_PAINT => {
-            do_paint(hwnd);
-            LRESULT(0)
-        }
-        WM_TIMER => {
-            sync_fullscreen(hwnd);
-            // Pulso só na gravação; no buffer a bolinha fica acesa.
-            let hidden = with(|s| {
-                s.dot_on = s.mode == Mode::Buffer || !s.dot_on;
-                s.fullscreen_hidden
-            });
-            if !hidden {
-                unsafe {
-                    let _ = InvalidateRect(Some(hwnd), None, false);
-                }
-            }
-            LRESULT(0)
-        }
-        // Clicar nunca rouba o foco da janela ativa.
-        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
-        WM_SETCURSOR => {
-            unsafe {
-                let _ = SetCursor(LoadCursorW(None, IDC_HAND).ok());
-            }
-            LRESULT(1)
-        }
-        WM_LBUTTONUP => {
-            // Quem decide é o bridge, pelo estado, e DIFERIDO: agir aqui
-            // destruiria esta janela dentro do próprio WndProc.
+fn create(ui: &mut Ui) -> Result<FrmRecIndicatorComponents, String> {
+    let form = FrmRecIndicator::create(ui).map_err(|e| e.to_string())?;
+    let f = FrmRecIndicator::components_of(ui, form).ok_or("os componentes do frmRecIndicator")?;
+    ui.on(f.pnlRec.id, "on_pointer_up", |_, _, args| {
+        // Quem decide é o bridge, pelo estado, e DIFERIDO.
+        if matches!(args, EventArgs::Pointer(e) if e.button == PointerButton::Primary) {
             if let Some(f) = with(|s| s.on_click) {
                 f();
             }
-            LRESULT(0)
         }
-        _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+    });
+    with(|s| {
+        s.form = Some(f);
+        s.shown = false;
+        s.fullscreen_hidden = false;
+    });
+    Ok(f)
+}
+
+/// As medidas do form (de `w` px lógicos) na escala `k` do sistema: em pixels físicos
+/// (`physical_pixels`) o Aylis não aplica escala nem zoom.
+fn fit(ui: &mut Ui, f: FrmRecIndicatorComponents, w: f32, k: f32) {
+    if let Some(cb) = ui.control_mut(f.form.id) {
+        cb.set_size((w * k).round(), (H * k).round());
     }
+    for (id, x, y, width, height) in [
+        (f.elpDot.id, 11.0, 11.0, 12.0, 12.0),
+        (f.recPauseLeft.id, 11.0, 11.0, 4.0, 12.0),
+        (f.recPauseRight.id, 19.0, 11.0, 4.0, 12.0),
+        (f.lblRecTime.id, 31.0, 0.0, w - 37.0, H),
+    ] {
+        for (prop, v) in [("left", x), ("top", y), ("width", width), ("height", height)] {
+            set(ui, id, prop, f64::from(v * k));
+        }
+    }
+    set(ui, f.lblRecTime.id, "font_size", f64::from(15.0 * k));
+    set(ui, f.recPill.id, "radius", f64::from(5.0 * k));
 }
 
-fn hinstance() -> HINSTANCE {
-    unsafe { GetModuleHandleW(None).map(|h| HINSTANCE(h.0)).unwrap_or_default() }
-}
-
-fn ensure_class() {
-    if with(|s| std::mem::replace(&mut s.registered, true)) {
+/// Mostra a janela em `at` (abrindo, ou de volta), sem tomar o foco.
+fn put(ui: &mut Ui, f: FrmRecIndicatorComponents, w: f32, at: WindowPlacement) {
+    let form = f.form.id;
+    let k = ui.system_scale().max(1.0) as f32;
+    fit(ui, f, w, k);
+    if with(|s| std::mem::replace(&mut s.shown, true)) {
+        ui.window_command(form, WindowCommand::Place { monitor: usize::MAX, x: at.x, y: at.y, width: at.width, height: at.height, activate: false });
+        ui.window_command(form, WindowCommand::UpdateLevel);
         return;
     }
-    let wc = WNDCLASSW {
-        lpfnWndProc: Some(wnd_proc),
-        hInstance: hinstance(),
-        hCursor: unsafe { LoadCursorW(None, IDC_ARROW).unwrap_or_default() },
-        lpszClassName: CLASS_NAME,
-        ..Default::default()
-    };
-    unsafe {
-        RegisterClassW(&wc);
+    ui.set_window_placement(form, at);
+    // Sem dona: a janela principal pode estar escondida na bandeja.
+    if let Err(e) = ui.show_owned(form, None) {
+        log!("RecIndicator: a janela nao abriu ({e}).");
     }
 }
 
-fn position_window(hwnd: HWND, w: i32, h: i32) {
-    let (corner, dpi) = with(|s| (s.corner, s.dpi));
-    unsafe {
-        // Área de trabalho do monitor PRINCIPAL (sem a barra de tarefas).
-        let mut wa = RECT::default();
-        if SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut wa as *mut RECT as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)).is_err() {
-            wa = RECT { left: 0, top: 0, right: GetSystemMetrics(SM_CXSCREEN), bottom: GetSystemMetrics(SM_CYSCREEN) };
-        }
-        let m = sx(dpi, MARGIN_DIP);
-        let (x, y) = match corner {
-            Corner::TopLeft => (wa.left + m, wa.top + m),
-            Corner::BottomLeft => (wa.left + m, wa.bottom - h - m),
-            Corner::BottomRight => (wa.right - w - m, wa.bottom - h - m),
-            Corner::TopRight => (wa.right - w - m, wa.top + m),
-        };
-        // Com jogo em tela cheia, só posiciona e deixa ESCONDIDA: era aqui que
-        // salvar/trocar de modo trazia o overlay pra cima do jogo.
-        if fullscreen_app_active() {
-            if !with(|s| std::mem::replace(&mut s.fullscreen_hidden, true)) {
-                log::log("WinRecIndicator: escondido (app em tela cheia em primeiro plano).");
-            }
-            let _ = SetWindowPos(hwnd, None, x, y, w, h, SWP_NOACTIVATE | SWP_NOZORDER | SWP_HIDEWINDOW);
-        } else {
-            with(|s| s.fullscreen_hidden = false);
-            let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
-        }
+fn hide_window(ui: &mut Ui, form: ComponentId) {
+    if with(|s| s.shown) {
+        ui.window_command(form, WindowCommand::Hide);
     }
+}
+
+fn close(ui: &mut Ui) {
+    let Some(f) = with(|s| {
+        s.shown = false;
+        s.fullscreen_hidden = false;
+        s.form.take()
+    }) else {
+        return;
+    };
+    if ui.is_open(f.form.id) {
+        ui.close(f.form.id);
+        // Sem trazer a janela principal para a frente (como o print fixado).
+        let _ = ui.take_activation();
+    } else {
+        ui.free(f.form.id);
+    }
+    log::log("RecIndicator: escondido.");
+}
+
+/// O tempo, a bolinha e o símbolo da pausa.
+fn refresh(ui: &mut Ui, f: FrmRecIndicatorComponents) {
+    let (text, paused, dot) = with(|s| {
+        let text = if s.mode == Mode::Buffer { held_str(s) } else { elapsed_str(s) };
+        let dot = match (s.mode, s.dot_on) {
+            (Mode::Buffer, _) => "#10B981",
+            (_, true) => "#F03E3E",
+            (_, false) => "#6E2222",
+        };
+        // Pausada: duas barras âmbar FIXAS (pulsar diria "gravando").
+        (text, s.pause_at.is_some() && s.mode == Mode::Recording, dot)
+    });
+    set(ui, f.lblRecTime.id, "text", text);
+    set(ui, f.elpDot.id, "fill", dot);
+    set(ui, f.elpDot.id, "visible", !paused);
+    set(ui, f.recPauseLeft.id, "visible", paused);
+    set(ui, f.recPauseRight.id, "visible", paused);
+}
+
+/// 500 ms: some com a tela cheia na frente (e volta quando ela sai) e anda o tempo.
+fn tick(ui: &mut Ui, turn: u32) {
+    let Some(f) = with(|s| s.form.filter(|_| s.active && s.turn == turn)) else { return };
+    let fs = fullscreen_app_active();
+    if with(|s| s.fullscreen_hidden) != fs {
+        if !fs {
+            log::log("RecIndicator: de volta (sem app em tela cheia).");
+        }
+        sync(ui);
+    }
+    // Pulso só na gravação; no buffer a bolinha fica acesa.
+    with(|s| s.dot_on = s.mode == Mode::Buffer || !s.dot_on);
+    if !fs {
+        refresh(ui, f);
+    }
+    arm(ui, turn);
+}
+
+fn arm(ui: &mut Ui, turn: u32) {
+    ui.set_timeout(TICK_MS, move |ui| tick(ui, turn));
 }
 
 /// Opacidade ao vivo (slider das Configurações). No-op sem overlay.
 pub fn set_opacity(pct: i32) {
-    if let Some(hwnd) = with(|s| s.hwnd) {
-        unsafe {
-            let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), opacity_to_alpha(pct), LWA_ALPHA);
+    with(|s| s.opacity = pct);
+    crate::app_view::with_ui(|ui| {
+        if let Some(f) = with(|s| s.form) {
+            let pct = with(|s| s.opacity);
+            set(ui, f.pnlRec.id, "opacity", opacity(pct));
         }
-    }
+    });
 }
 
-/// `WS_EX_TRANSPARENT` numa janela LAYERED = o hit-test PULA a janela e o
-/// clique cai no que está embaixo (o overlay pode cobrir um botão útil).
-fn apply_clickable() {
-    let Some((hwnd, clickable)) = with(|s| s.hwnd.map(|h| (h, s.clickable))) else { return };
-    unsafe {
-        let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-        let t = WS_EX_TRANSPARENT.0 as isize;
-        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, if clickable { ex & !t } else { ex | t });
-    }
-}
-
+/// Desligado, o mouse atravessa a janela e o clique cai no que está embaixo (o overlay pode
+/// cobrir um botão útil).
 pub fn set_clickable(clickable: bool) {
     with(|s| s.clickable = clickable);
-    apply_clickable();
+    crate::app_view::with_ui(|ui| {
+        if let Some(f) = with(|s| s.form) {
+            let clickable = with(|s| s.clickable);
+            set(ui, f.wsRec.id, "click_through", !clickable);
+        }
+    });
 }
 
 /// Pausada: o tempo congela e a bolinha vira o símbolo de pausa. `start` é o
 /// início JÁ descontado da pausa (o bridge o empurra pra frente ao retomar).
 pub fn set_paused(paused: bool, start: Instant) {
-    let hwnd = with(|s| {
+    with(|s| {
         s.start = start;
         if paused && s.pause_at.is_none() {
             s.pause_at = Some(Instant::now());
         } else if !paused {
             s.pause_at = None;
         }
-        s.hwnd
     });
-    if let Some(hwnd) = hwnd {
-        unsafe {
-            let _ = InvalidateRect(Some(hwnd), None, false);
+    crate::app_view::with_ui(|ui| {
+        if let Some(f) = with(|s| s.form) {
+            refresh(ui, f);
         }
-    }
+    });
 }
 
 /// Mostra no canto do monitor principal contando desde `start`. Já visível:
 /// reposiciona e reaplica, inclusive trocando de modo. `max_sec` é o teto do
-/// buffer (só no modo buffer). Sem exclusão de captura no Windows, não mostra.
+/// buffer (só no modo buffer). Sem exclusão de captura no sistema, não mostra.
 pub fn show(corner: Corner, start: Instant, opacity_pct: i32, mode: Mode, max_sec: i32, clickable: bool) {
-    let dpi = unsafe { GetDpiForSystem() }.max(1) as i32;
-    let existing = with(|s| {
+    let new_turn = with(|s| {
         s.start = start;
         s.corner = corner;
+        s.opacity = opacity_pct;
         s.dot_on = true;
         // Mostrar de novo é sempre "correndo"; quem está pausado reaplica.
         s.pause_at = None;
         s.mode = mode;
         s.max_sec = max_sec;
         s.clickable = clickable;
-        s.dpi = dpi;
-        s.hwnd
+        if s.active || !capture_exclusion() {
+            return None;
+        }
+        s.active = true;
+        s.turn = s.turn.wrapping_add(1);
+        Some(s.turn)
     });
-    let w = sx(dpi, if mode == Mode::Buffer { W_BUF_DIP } else { W_DIP });
-    let h = sx(dpi, H_DIP);
-    unsafe {
-        if let Some(hwnd) = existing {
-            // Trocar de modo muda a LARGURA: a região arredondada tem que ser
-            // refeita junto, senão a antiga recorta o pill novo.
-            let _ = SetWindowPos(hwnd, None, 0, 0, w, h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
-            let rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, sx(dpi, 10), sx(dpi, 10));
-            SetWindowRgn(hwnd, Some(rgn), false);
-            position_window(hwnd, w, h);
-            set_opacity(opacity_pct);
-            apply_clickable();
-            let _ = InvalidateRect(Some(hwnd), None, false);
-            return;
-        }
-        ensure_class();
-        // Nasce SEM WS_EX_TRANSPARENT (recebe o clique); o apply_clickable liga
-        // o "atravessar" se o usuário desligou o clique.
-        let Ok(hwnd) = CreateWindowExW(
-            WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
-            CLASS_NAME,
-            w!(""),
-            WS_POPUP,
-            0,
-            0,
-            w,
-            h,
-            None,
-            None,
-            Some(hinstance()),
-            None,
-        ) else {
-            log::log("WinRecIndicator: CreateWindowEx falhou.");
-            return;
-        };
-        // EXCLUI DA CAPTURA. Sem isso (Windows < 2004) o overlay apareceria
-        // dentro da gravação: melhor não mostrar.
-        if SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE).is_err() {
-            log::log("WinRecIndicator: SetWindowDisplayAffinity falhou — Windows sem suporte a exclusao de captura; indicador NAO sera mostrado.");
-            let _ = DestroyWindow(hwnd);
-            return;
-        }
-        with(|s| s.hwnd = Some(hwnd));
-        set_opacity(opacity_pct);
-        apply_clickable();
-        // A janela assume a posse da região.
-        let rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, sx(dpi, 10), sx(dpi, 10));
-        SetWindowRgn(hwnd, Some(rgn), false);
-        position_window(hwnd, w, h);
-        SetTimer(Some(hwnd), TIMER_ID, TICK_MS, None);
-        let _ = InvalidateRect(Some(hwnd), None, false);
+    if !with(|s| s.active) {
+        log::log("RecIndicator: o sistema nao tira uma janela da captura; indicador NAO sera mostrado.");
+        return;
     }
-    log!("WinRecIndicator: overlay mostrado (modo={mode:?}, canto={corner:?}, opac={opacity_pct}%, clique={clickable}).");
+    crate::app_view::with_ui(move |ui| {
+        sync(ui);
+        if let Some(turn) = new_turn {
+            arm(ui, turn);
+        }
+    });
+    if new_turn.is_some() {
+        log!("RecIndicator: mostrado (modo={mode:?}, canto={corner:?}, opac={opacity_pct}%, clique={clickable}).");
+    }
 }
 
 /// Esconde e destrói. Idempotente.
 pub fn hide() {
-    let Some(hwnd) = with(|s| {
-        s.fullscreen_hidden = false;
-        s.hwnd.take()
-    }) else {
-        return;
-    };
-    unsafe {
-        let _ = KillTimer(Some(hwnd), TIMER_ID);
-        let _ = DestroyWindow(hwnd);
+    if with(|s| std::mem::replace(&mut s.active, false)) {
+        crate::app_view::with_ui(sync);
     }
-    log::log("WinRecIndicator: overlay escondido.");
 }
 
 pub fn is_showing() -> bool {
-    with(|s| s.hwnd.is_some())
+    with(|s| s.active)
 }
 
 /// Modo do overlay visível (só faz sentido com [`is_showing`]).
@@ -595,6 +536,8 @@ pub fn current_mode() -> Mode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use aylis::headless::Headless;
+    use std::time::Duration;
 
     #[test]
     fn canto_invalido_vira_superior_direito() {
@@ -604,10 +547,88 @@ mod tests {
 
     #[test]
     fn opacidade_limitada() {
-        assert_eq!(opacity_to_alpha(5), 51);
-        assert_eq!(opacity_to_alpha(100), 255);
-        assert_eq!(opacity_to_alpha(150), 255);
-        assert_eq!(opacity_to_alpha(90), 230);
-        assert_eq!(sx(120, 6), 8);
+        assert_eq!(opacity(5), 0.2);
+        assert_eq!(opacity(100), 1.0);
+        assert_eq!(opacity(150), 1.0);
+        assert_eq!(opacity(90), 0.9);
+    }
+
+    /// Os quatro cantos da área de trabalho (um monitor à esquerda do principal tem x negativo).
+    #[test]
+    fn lugar_nos_quatro_cantos() {
+        let work = (-1920, 0, 1920, 1040);
+        assert_eq!(place_at(Corner::TopLeft, work, 116, 34, 24), (-1896, 24));
+        assert_eq!(place_at(Corner::TopRight, work, 116, 34, 24), (-140, 24));
+        assert_eq!(place_at(Corner::BottomLeft, work, 116, 34, 24), (-1896, 982));
+        assert_eq!(place_at(Corner::BottomRight, work, 116, 34, 24), (-140, 982));
+    }
+
+    fn app() -> Headless {
+        let mut app = aylis::Application::bundled(crate::PROJECT).unwrap();
+        crate::generated::register(&mut app.ui);
+        app.headless()
+    }
+
+    fn state(mode: Mode, start: Instant) {
+        set_fullscreen_detect(false);
+        with(|s| {
+            s.active = true;
+            s.turn = 1;
+            s.mode = mode;
+            s.start = start;
+            s.max_sec = 60;
+            s.opacity = 90;
+            s.clickable = false;
+            s.pause_at = None;
+            s.dot_on = true;
+        });
+    }
+
+    fn get(h: &Headless, id: ComponentId, prop: &str) -> PropValue {
+        h.ui.get_prop(id, prop).unwrap()
+    }
+
+    /// Fora da captura, sem tomar o foco e atravessável sem o clique; a gravação e o buffer
+    /// têm a sua largura e o seu tempo; a pausa troca a bolinha pelas barras; some ao parar.
+    #[test]
+    fn mostra_troca_de_modo_pausa_e_some() {
+        let _t = crate::testkit::begin();
+        let mut h = app();
+        state(Mode::Recording, Instant::now() - Duration::from_secs(3725));
+        sync(&mut h.ui);
+        h.settle();
+        let f = with(|s| s.form).expect("o form");
+        assert!(h.ui.is_open(f.form.id) && is_form(f.form.id));
+        let o = h.ui.window_options(f.form.id);
+        assert!(o.capture_excluded && o.no_activate && o.click_through && !o.alt_tab);
+        assert_eq!(get(&h, f.lblRecTime.id, "text"), PropValue::String("01:02:05".into()));
+        assert_eq!(h.ui.control(f.form.id).map(|c| c.width()), Some(W_REC));
+        // Em 150% o conteúdo cresce com a janela (o texto ficava pequeno, no alto dela).
+        fit(&mut h.ui, f, W_REC, 1.5);
+        h.settle();
+        let r = |id| h.ui.control(id).map(|c| (c.left(), c.top(), c.width(), c.height()));
+        assert_eq!(r(f.form.id).map(|r| (r.2, r.3)), Some((174.0, 51.0)));
+        assert_eq!(r(f.elpDot.id), Some((16.5, 16.5, 18.0, 18.0)));
+        assert_eq!(r(f.lblRecTime.id), Some((46.5, 0.0, 118.5, 51.0)));
+        assert!(matches!(get(&h, f.lblRecTime.id, "font_size"), PropValue::Float(v) if v == 22.5));
+        fit(&mut h.ui, f, W_REC, 1.0);
+
+        with(|s| s.pause_at = Some(Instant::now()));
+        refresh(&mut h.ui, f);
+        assert_eq!(get(&h, f.elpDot.id, "visible"), PropValue::Bool(false));
+        assert_eq!(get(&h, f.recPauseLeft.id, "visible"), PropValue::Bool(true));
+
+        state(Mode::Buffer, Instant::now() - Duration::from_secs(95));
+        sync(&mut h.ui);
+        h.settle();
+        assert_eq!(get(&h, f.lblRecTime.id, "text"), PropValue::String("1:00 / 1:00".into()));
+        assert_eq!(get(&h, f.elpDot.id, "visible"), PropValue::Bool(true));
+        assert_eq!(h.ui.control(f.form.id).map(|c| c.width()), Some(W_BUFFER));
+
+        with(|s| s.active = false);
+        sync(&mut h.ui);
+        h.settle();
+        assert!(!h.ui.is_open(f.form.id));
+        assert!(with(|s| s.form.is_none()));
     }
 }

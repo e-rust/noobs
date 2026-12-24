@@ -1,0 +1,41 @@
+{
+  "aylis": 1,
+  "root": {
+    "class": "Form",
+    "name": "frmAreaButton",
+    "caption": "NoOBS - area",
+    "position": "designed",
+    "border_style": "none",
+    "window_corners": "square",
+    "transparent": true,
+    "topmost": true,
+    "show_in_taskbar": false,
+    "physical_pixels": true,
+    "activate_on_show": false,
+    "close_action": "free",
+    "width": 30,
+    "height": 30,
+    "translate": false,
+    "fill": "transparent",
+    "children": [
+      {
+        "class": "WindowSettings",
+        "name": "wsAreaButton",
+        "animation": false,
+        "capture_excluded": true,
+        "click_through": true,
+        "no_activate": true,
+        "alt_tab": false
+      },
+      {
+        "class": "Panel",
+        "name": "pnlAreaButton",
+        "fill": "transparent",
+        "align": "client",
+        "tab_stop": false,
+        "cursor": "pointer",
+        "border_color": "transparent"
+      }
+    ]
+  }
+}

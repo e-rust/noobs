@@ -28,11 +28,7 @@ use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTME
 #[cfg(windows)]
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 #[cfg(windows)]
-use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
-#[cfg(windows)]
 use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
-#[cfg(windows)]
-use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 #[cfg(windows)]
 use windows::Win32::UI::Input::{RegisterRawInputDevices, RAWINPUTDEVICE, RIDEV_REMOVE};
 #[cfg(windows)]
@@ -540,33 +536,6 @@ fn finish_show(ui: &mut Ui) {
     }
     #[cfg(not(windows))]
     note_window(true, false);
-}
-
-/// Anti-roubo de foco: clicando numa notificação, o processo em primeiro plano
-/// é o shell e o Windows recusa o `SetForegroundWindow` (a janela aparece
-/// atrás, com o botão piscando). Compartilhar o input com a thread em primeiro
-/// plano por um instante libera. O mesmo na seleção do print: a Print Screen é engolida pelo
-/// hook, o NoOBS não recebeu a última tecla e o Windows recusa (sem o foco, o Esc ia para o
-/// app de trás).
-#[cfg(windows)]
-pub fn bring_to_front(hwnd: HWND) {
-    unsafe {
-        let fg = GetForegroundWindow();
-        let me = GetCurrentThreadId();
-        let mut attached = None;
-        if !fg.0.is_null() && fg != hwnd {
-            let fg_thread = GetWindowThreadProcessId(fg, None);
-            if fg_thread != 0 && fg_thread != me && AttachThreadInput(me, fg_thread, true).as_bool() {
-                attached = Some(fg_thread);
-            }
-        }
-        let _ = BringWindowToTop(hwnd);
-        let _ = SetForegroundWindow(hwnd);
-        let _ = SetFocus(Some(hwnd));
-        if let Some(t) = attached {
-            let _ = AttachThreadInput(me, t, false);
-        }
-    }
 }
 
 /// O HWND do aylis só existe depois que o laço começa: o ícone do exe entra aqui (a

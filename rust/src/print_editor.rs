@@ -35,7 +35,7 @@
 //!
 //! Teclado (o form vê antes, `key_preview`): Esc cancela (com o seletor aberto, fecha ele;
 //! digitando, termina o texto); Enter salva (digitando, termina o texto; Shift+Enter, nova
-//! linha); Ctrl+C copia; Ctrl+P fixa o print na tela; Ctrl+Z desfaz a última marca; Ctrl+B, Ctrl+I e Ctrl+S trocam o
+//! linha); Ctrl+C copia (digitando, o trecho selecionado do texto; sem seleção, o print); Ctrl+P fixa o print na tela; Ctrl+Z desfaz a última marca; Ctrl+B, Ctrl+I e Ctrl+S trocam o
 //! negrito, o itálico e o sublinhado do texto. A roda do mouse (ou − e +): a espessura, o
 //! tamanho da fonte ou o do ponteiro; com o Ponteiro, o Shift+roda gira de 15 em 15°. A
 //! ferramenta, a cor, os tamanhos, o estilo e o ponteiro (qual, tamanho e giro) ficam no config.
@@ -1157,7 +1157,7 @@ fn finish(ui: &mut Ui, action: ShotAction) {
 // Medidas
 // ---------------------------------------------------------------------------
 
-fn sx(k: f32, v: f32) -> f32 {
+pub(crate) fn sx(k: f32, v: f32) -> f32 {
     (v * k).round()
 }
 
@@ -1187,7 +1187,7 @@ fn line_height(size: f32) -> f32 {
 }
 
 /// O rótulo "1280 × 720": o texto e a faixa dele, acima da área (ou abaixo, sem espaço).
-fn label(sel: RectF, k: f32) -> (String, RectF) {
+pub(crate) fn label(sel: RectF, k: f32) -> (String, RectF) {
     let text = format!("{} × {}", sel.width.round(), sel.height.round());
     let (w, h, gap) = (text.chars().count() as f32 * sx(k, 7.0) + 2.0 * sx(k, 7.0), sx(k, 20.0), sx(k, 6.0));
     let y = if sel.y - h - gap >= 0.0 { sel.y - h - gap } else { sel.bottom() + gap };
@@ -1423,7 +1423,7 @@ fn damage_stage_part(ui: &mut Ui, r: RectF) {
 
 /// O que muda quando a área vai de `old` para `new`: as faixas das bordas das duas (o
 /// contorno, as alças e o escurecido que entra ou sai) e os rótulos; o miolo comum fica.
-fn selection_edges(old: Option<RectF>, new: Option<RectF>, k: f32) -> Vec<RectF> {
+pub(crate) fn selection_edges(old: Option<RectF>, new: Option<RectF>, k: f32) -> Vec<RectF> {
     let (a, b) = match (old, new) {
         (Some(a), Some(b)) => (a, b),
         (Some(r), None) | (None, Some(r)) => return vec![r.inflate(handle_px(k)), label(r, k).1.inflate(sx(k, 16.0))],
@@ -1596,7 +1596,7 @@ fn solid(c: u32) -> Brush {
     Brush::Solid(an::color(c))
 }
 
-fn text_style(size: f32, color: u32, align: TextAlign) -> TextStyle {
+pub(crate) fn text_style(size: f32, color: u32, align: TextAlign) -> TextStyle {
     TextStyle {
         font: FontSpec { family: "Segoe UI".into(), size, weight: FontWeight::SemiBold, ..Default::default() },
         color: an::color(color),
@@ -1607,7 +1607,7 @@ fn text_style(size: f32, color: u32, align: TextAlign) -> TextStyle {
 }
 
 /// Um retângulo arredondado com borda de 1 px.
-fn round_box(canvas: &mut dyn Canvas, r: RectF, radius: f32, fill: u32, border: Option<u32>) {
+pub(crate) fn round_box(canvas: &mut dyn Canvas, r: RectF, radius: f32, fill: u32, border: Option<u32>) {
     canvas.fill_rect(r, radius, &solid(fill));
     if let Some(b) = border {
         canvas.stroke_rect(r.inflate(-0.5), radius, &aylis::prelude::Stroke::new(an::color(b), 1.0));
@@ -2787,7 +2787,23 @@ fn key_down(ui: &mut Ui, k: &KeyEvent) {
         Key::Escape if typing => end_typing(ui),
         Key::Enter if typing && !shift => end_typing(ui),
         _ if ctrl && style_bit.is_some() && (typing || tool == Some(Tool::Text)) => toggle_text_style(ui, style_bit.unwrap_or(0)),
-        // O resto do teclado é do texto (as setas, Home, End, Ctrl+A/C/X/V/Z...).
+        // Digitando, o Ctrl+C copia o trecho selecionado do texto (o Memo faz) ou, sem seleção, o
+        // print. O Memo só pode ser lido depois do evento dele.
+        Key::Char('c') if ctrl && !shift && typing && editing => {
+            if let Some(memo) = with(|s| s.typing) {
+                let which = WHICH.get();
+                ui.poster().post_to(memo, move |ui| {
+                    at(which, || {
+                        let none = matches!(ui.get_prop(memo, "sel_length"), Ok(PropValue::Int(0)));
+                        if none && with(|s| s.open && s.typing == Some(memo)) {
+                            finish(ui, ShotAction::Copy);
+                        }
+                    })
+                });
+            }
+            return;
+        }
+        // O resto do teclado é do texto (as setas, Home, End, Ctrl+A/X/V/Z...).
         _ if typing => return,
         // Com uma ferramenta, o Esc solta ela (o modo de arrastar); o próximo fecha.
         Key::Escape if editing && tool.is_some() => release_tool(ui),

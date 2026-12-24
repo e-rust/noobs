@@ -171,8 +171,10 @@ pub fn show_toast(title: &str, msg: &str, warn: bool, ttl_ms: u32) {
         if let Some(frm) = g::FrmMain::components(ui) {
             let _ = ui.set_child_index(frm.tstMain.id, usize::MAX);
             // O `notify` usa a janela da frente: com um print fixado nela, o aviso cobriria a
-            // imagem (e sairia cortado). Vai para a principal.
-            if ui.open_forms().last().is_some_and(|&f| crate::print_pin::is_pin(f)) {
+            // imagem (e sairia cortado), e no indicador ou na moldura da área nem caberia. Vai
+            // para a principal.
+            let overlay = |f: ComponentId| crate::print_pin::is_pin(f) || crate::rec_indicator::is_form(f) || crate::area_frame::is_form(f);
+            if ui.open_forms().last().is_some_and(|&f| overlay(f)) {
                 let now = ui.time();
                 if let Some(stack) = ui.get_mut::<ToastStack>(frm.tstMain.id) {
                     stack.show(now, &title, &msg, kind, ttl);

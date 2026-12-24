@@ -798,6 +798,45 @@ fn texto_no_memo() {
     assert!(blue.count() > 20, "o texto azul na imagem final");
 }
 
+/// Digitando, o Ctrl+C copia o print, com o texto nele; com um trecho do texto selecionado, só o
+/// trecho, e o editor continua aberto. Vale no print novo e na edição de um salvo.
+#[test]
+fn ctrl_c_no_texto_copia_o_print() {
+    let _t = crate::testkit::begin();
+    for saved in [false, true] {
+        let mut e = if saved { Ed::edit([0, 0, 0, 255].repeat(600 * 400), 600, 400) } else { Ed::open() };
+        if !saved {
+            e.drag((100.0, 100.0), (700.0, 500.0));
+        }
+        let sel = with(|s| s.sel).expect("a área");
+        // A ferramenta fica lembrada: na segunda volta já é a de texto, e o clique a soltaria.
+        if with(|s| s.tool) != Some(Tool::Text) {
+            e.button(ShotButton::Tool(Tool::Text));
+        }
+        e.click(sel.x + 200.0, sel.y + 200.0);
+        let memo = with(|s| s.typing).expect("digitando");
+        e.button(ShotButton::Color(3)); // azul
+        e.h.type_text("teste");
+
+        e.ctrl('a');
+        e.ctrl('c');
+        e.h.settle();
+        assert!(take_done().is_empty(), "com o texto selecionado, o print não sai (salvo: {saved})");
+        assert_eq!(with(|s| s.typing), Some(memo), "continua digitando");
+
+        e.key(Key::End);
+        e.ctrl('c');
+        e.h.settle();
+        let d = take_done().pop().flatten().expect("copiado");
+        assert_eq!(d.action, ShotAction::Copy, "salvo: {saved}");
+        let blue = (0..d.area.h).flat_map(|y| (0..d.area.w).map(move |x| (x, y))).filter(|&(x, y)| {
+            let (r, g, b) = px(&d, x, y);
+            b > 160 && r < 100 && g < 160
+        });
+        assert!(blue.count() > 20, "o texto está na imagem copiada (salvo: {saved})");
+    }
+}
+
 /// Um texto já escrito anda com o arrasto (com qualquer ferramenta) e não sai da área; o clique
 /// nele volta a editar; digitando, a moldura o leva e a digitação continua. O Ctrl+Z traz de
 /// volta antes de tirar o texto.

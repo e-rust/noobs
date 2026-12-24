@@ -222,6 +222,26 @@
       "name": "frmPin",
       "file": "forms/pin.json",
       "auto_create": false
+    },
+    {
+      "name": "frmRecIndicator",
+      "file": "forms/rec-indicator.json",
+      "auto_create": false
+    },
+    {
+      "name": "frmAreaFrame",
+      "file": "forms/area-frame.json",
+      "auto_create": false
+    },
+    {
+      "name": "frmAreaButton",
+      "file": "forms/area-button.json",
+      "auto_create": false
+    },
+    {
+      "name": "frmAreaSelect",
+      "file": "forms/area-select.json",
+      "auto_create": false
     }
   ],
   "theme": "themes/noobs-dark.json",
@@ -470,5 +490,6 @@
     "windows",
     "linux"
   ],
-  "allow_screen_capture": true
+  "allow_screen_capture": true,
+  "system_roots": true
 }

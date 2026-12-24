@@ -5,6 +5,10 @@
 //! "microfone em uso". Thread própria (COM MTA), poll de 1 s; o callback roda
 //! NA THREAD do watcher e só na TRANSIÇÃO.
 //!
+//! O `MicrophoneWatch` do Aylis não serve no Windows: lê o registro de privacidade
+//! (`CapabilityAccessManager\ConsentStore`), que o Windows 11 26300 parou de atualizar
+//! (visto em 23/12/2026: nenhum uso anotado desde 13/10). No Linux é ele que vale.
+//!
 //! * A PRIMEIRA leitura é linha de base e não dispara: um mic já em uso quando
 //!   o watcher sobe é uma chamada EM CURSO, não uma nova (sem isso, abrir o
 //!   NoOBS no meio de uma chamada a gravaria sem ninguém pedir).

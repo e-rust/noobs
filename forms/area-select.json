@@ -1,0 +1,40 @@
+{
+  "aylis": 1,
+  "root": {
+    "class": "Form",
+    "name": "frmAreaSelect",
+    "caption": "NoOBS - area",
+    "border_style": "none",
+    "transparent": true,
+    "window_state": "full_screen",
+    "topmost": true,
+    "show_in_taskbar": false,
+    "key_preview": true,
+    "span_monitors": true,
+    "physical_pixels": true,
+    "force_foreground": true,
+    "close_action": "free",
+    "width": 1920,
+    "height": 1080,
+    "translate": false,
+    "fill": "transparent",
+    "children": [
+      {
+        "class": "WindowSettings",
+        "name": "wsAreaSelect",
+        "animation": false,
+        "alt_tab": false
+      },
+      {
+        "class": "Panel",
+        "name": "pnlAreaSelect",
+        "fill": "transparent",
+        "align": "client",
+        "can_focus": true,
+        "tab_stop": false,
+        "cursor": "crosshair",
+        "border_color": "transparent"
+      }
+    ]
+  }
+}

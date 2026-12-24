@@ -251,6 +251,23 @@ impl aylis::prelude::PropEnum for EditStyle {
 
 /// Os valores de um enum do acesso tipado.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum EllipseStyle {
+    #[default]
+    Default,
+}
+
+impl aylis::prelude::PropEnum for EllipseStyle {
+    const NAMES: &'static [&'static str] = &[""];
+    fn from_index(index: usize) -> Option<Self> {
+        [Self::Default].get(index).copied()
+    }
+    fn index(self) -> usize {
+        self as usize
+    }
+}
+
+/// Os valores de um enum do acesso tipado.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum FlowLayoutStyle {
     #[default]
     Default,
@@ -315,12 +332,16 @@ pub enum FormName {
     FraConfirm,
     FrmPrint,
     FrmPin,
+    FrmRecIndicator,
+    FrmAreaFrame,
+    FrmAreaButton,
+    FrmAreaSelect,
 }
 
 impl aylis::prelude::PropEnum for FormName {
-    const NAMES: &'static [&'static str] = &["", "frmMain", "frmSettings", "frmPlayer", "frmViewer", "frmExport", "frmPicker", "fraGeneral", "fraOnRecord", "fraFiles", "fraVideo", "fraAudio", "fraReplay", "fraHotkeys", "fraDevices", "fraTranscribe", "fraUpdates", "fraAbout", "fraWindowCard", "fraAreaButton", "fraSourceRow", "fraLegendRow", "fraLibGroup", "fraRecCard", "fraFolderCard", "fraInfoSection", "fraInfoRow", "fraViewOption", "fraTrackCard", "fraTurn", "fraSpeakerEdit", "fraHiddenFolder", "fraDeviceGroup", "fraDeviceRow", "fraQueueRow", "fraAboutItem", "fraHotkeyCard", "fraVtLevel", "fraSliderTick", "fraExPill", "fraExTick", "fraExPartLabel", "fraConfirm", "frmPrint", "frmPin"];
+    const NAMES: &'static [&'static str] = &["", "frmMain", "frmSettings", "frmPlayer", "frmViewer", "frmExport", "frmPicker", "fraGeneral", "fraOnRecord", "fraFiles", "fraVideo", "fraAudio", "fraReplay", "fraHotkeys", "fraDevices", "fraTranscribe", "fraUpdates", "fraAbout", "fraWindowCard", "fraAreaButton", "fraSourceRow", "fraLegendRow", "fraLibGroup", "fraRecCard", "fraFolderCard", "fraInfoSection", "fraInfoRow", "fraViewOption", "fraTrackCard", "fraTurn", "fraSpeakerEdit", "fraHiddenFolder", "fraDeviceGroup", "fraDeviceRow", "fraQueueRow", "fraAboutItem", "fraHotkeyCard", "fraVtLevel", "fraSliderTick", "fraExPill", "fraExTick", "fraExPartLabel", "fraConfirm", "frmPrint", "frmPin", "frmRecIndicator", "frmAreaFrame", "frmAreaButton", "frmAreaSelect"];
     fn from_index(index: usize) -> Option<Self> {
-        [Self::Default, Self::FrmMain, Self::FrmSettings, Self::FrmPlayer, Self::FrmViewer, Self::FrmExport, Self::FrmPicker, Self::FraGeneral, Self::FraOnRecord, Self::FraFiles, Self::FraVideo, Self::FraAudio, Self::FraReplay, Self::FraHotkeys, Self::FraDevices, Self::FraTranscribe, Self::FraUpdates, Self::FraAbout, Self::FraWindowCard, Self::FraAreaButton, Self::FraSourceRow, Self::FraLegendRow, Self::FraLibGroup, Self::FraRecCard, Self::FraFolderCard, Self::FraInfoSection, Self::FraInfoRow, Self::FraViewOption, Self::FraTrackCard, Self::FraTurn, Self::FraSpeakerEdit, Self::FraHiddenFolder, Self::FraDeviceGroup, Self::FraDeviceRow, Self::FraQueueRow, Self::FraAboutItem, Self::FraHotkeyCard, Self::FraVtLevel, Self::FraSliderTick, Self::FraExPill, Self::FraExTick, Self::FraExPartLabel, Self::FraConfirm, Self::FrmPrint, Self::FrmPin].get(index).copied()
+        [Self::Default, Self::FrmMain, Self::FrmSettings, Self::FrmPlayer, Self::FrmViewer, Self::FrmExport, Self::FrmPicker, Self::FraGeneral, Self::FraOnRecord, Self::FraFiles, Self::FraVideo, Self::FraAudio, Self::FraReplay, Self::FraHotkeys, Self::FraDevices, Self::FraTranscribe, Self::FraUpdates, Self::FraAbout, Self::FraWindowCard, Self::FraAreaButton, Self::FraSourceRow, Self::FraLegendRow, Self::FraLibGroup, Self::FraRecCard, Self::FraFolderCard, Self::FraInfoSection, Self::FraInfoRow, Self::FraViewOption, Self::FraTrackCard, Self::FraTurn, Self::FraSpeakerEdit, Self::FraHiddenFolder, Self::FraDeviceGroup, Self::FraDeviceRow, Self::FraQueueRow, Self::FraAboutItem, Self::FraHotkeyCard, Self::FraVtLevel, Self::FraSliderTick, Self::FraExPill, Self::FraExTick, Self::FraExPartLabel, Self::FraConfirm, Self::FrmPrint, Self::FrmPin, Self::FrmRecIndicator, Self::FrmAreaFrame, Self::FrmAreaButton, Self::FrmAreaSelect].get(index).copied()
     }
     fn index(self) -> usize {
         self as usize
@@ -2031,6 +2052,7 @@ include!("components/classes/Circle.rs");
 include!("components/classes/ComboBox.rs");
 include!("components/classes/CropBox.rs");
 include!("components/classes/Edit.rs");
+include!("components/classes/Ellipse.rs");
 include!("components/classes/FlowLayout.rs");
 include!("components/classes/Form.rs");
 include!("components/classes/Frame.rs");
@@ -2109,3 +2131,7 @@ include!("components/forms/export_part_label.rs");
 include!("components/forms/view_confirm.rs");
 include!("components/forms/print.rs");
 include!("components/forms/pin.rs");
+include!("components/forms/rec_indicator.rs");
+include!("components/forms/area_frame.rs");
+include!("components/forms/area_button.rs");
+include!("components/forms/area_select.rs");

@@ -139,6 +139,18 @@ pub mod print;
 #[path = "../src/forms/pin.rs"]
 pub mod pin;
 
+#[path = "../src/forms/rec_indicator.rs"]
+pub mod rec_indicator;
+
+#[path = "../src/forms/area_frame.rs"]
+pub mod area_frame;
+
+#[path = "../src/forms/area_button.rs"]
+pub mod area_button;
+
+#[path = "../src/forms/area_select.rs"]
+pub mod area_select;
+
 /// Registra as classes dos forms (cada form aberto ganha a instância dele), os handlers e
 /// as classes dos pacotes de código.
 pub fn register(ui: &mut Ui) {
@@ -359,4 +371,8 @@ pub fn register(ui: &mut Ui) {
     ui.register_form_class("fraConfirm", FraConfirm::bind);
     ui.register_form_class("frmPrint", FrmPrint::bind);
     ui.register_form_class("frmPin", FrmPin::bind);
+    ui.register_form_class("frmRecIndicator", FrmRecIndicator::bind);
+    ui.register_form_class("frmAreaFrame", FrmAreaFrame::bind);
+    ui.register_form_class("frmAreaButton", FrmAreaButton::bind);
+    ui.register_form_class("frmAreaSelect", FrmAreaSelect::bind);
 }

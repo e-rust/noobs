@@ -1,0 +1,100 @@
+{
+  "aylis": 1,
+  "root": {
+    "class": "Form",
+    "name": "frmRecIndicator",
+    "caption": "NoOBS - indicador",
+    "position": "designed",
+    "border_style": "none",
+    "window_corners": "square",
+    "transparent": true,
+    "topmost": true,
+    "show_in_taskbar": false,
+    "physical_pixels": true,
+    "activate_on_show": false,
+    "close_action": "free",
+    "width": 116,
+    "height": 34,
+    "translate": false,
+    "fill": "transparent",
+    "children": [
+      {
+        "class": "WindowSettings",
+        "name": "wsRec",
+        "animation": false,
+        "capture_excluded": true,
+        "no_activate": true,
+        "alt_tab": false
+      },
+      {
+        "class": "Panel",
+        "name": "pnlRec",
+        "fill": "transparent",
+        "align": "client",
+        "tab_stop": false,
+        "cursor": "pointer",
+        "border_color": "transparent",
+        "children": [
+          {
+            "class": "Rectangle",
+            "name": "recPill",
+            "fill": "#18181B",
+            "stroke_width": 0,
+            "radius": 5,
+            "align": "contents",
+            "hit_test": false
+          },
+          {
+            "class": "Ellipse",
+            "name": "elpDot",
+            "fill": "#F03E3E",
+            "stroke_width": 0,
+            "left": 11,
+            "top": 11,
+            "width": 12,
+            "height": 12,
+            "hit_test": false
+          },
+          {
+            "class": "Rectangle",
+            "name": "recPauseLeft",
+            "fill": "#F59E0B",
+            "stroke_width": 0,
+            "radius": 0,
+            "left": 11,
+            "top": 11,
+            "width": 4,
+            "height": 12,
+            "visible": false,
+            "hit_test": false
+          },
+          {
+            "class": "Rectangle",
+            "name": "recPauseRight",
+            "fill": "#F59E0B",
+            "stroke_width": 0,
+            "radius": 0,
+            "left": 19,
+            "top": 11,
+            "width": 4,
+            "height": 12,
+            "visible": false,
+            "hit_test": false
+          },
+          {
+            "class": "Label",
+            "name": "lblRecTime",
+            "text": "00:00:00",
+            "color": "#F0F0F0",
+            "left": 31,
+            "width": 79,
+            "height": 34,
+            "font_family": "Segoe UI",
+            "font_size": 15,
+            "font_weight": "semibold"
+          }
+        ]
+      }
+    ]
+  }
+}

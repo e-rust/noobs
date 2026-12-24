@@ -26,6 +26,8 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 # Só no Windows: a API do sistema (o motor de captura em D3D11/WGC, o áudio pelo WASAPI...).
 # O `target_os` (e não o `cfg(windows)` do bloco da IDE lá embaixo) para não repetir a tabela.
 [target.'cfg(target_os = "windows")'.dependencies]
+# O som (o aylis-media) e o HTTP, pelo Aylis.
+aylis = { path = "../.aylis/sdk/crates/aylis", default-features = false, features = ["media", "http"] }
 # O `#[implement]` expande para `windows_core::...`; precisa estar na raiz.
 windows-core = "0.61"
 windows = { version = "0.61", features = [
@@ -54,13 +56,10 @@ windows = { version = "0.61", features = [
   "Win32_UI_WindowsAndMessaging",
   "Win32_Security",
   "Win32_Security_Authorization",
-  "Win32_Networking_WinHttp",
   "Win32_System_JobObjects",
   "Win32_System_Diagnostics_Debug",
-  "Win32_System_Diagnostics_ToolHelp",
   "Win32_System_Kernel",
   "Win32_System_SystemInformation",
-  "Win32_Graphics_GdiPlus",
   "Win32_System_RemoteDesktop",
   "Win32_System_Performance",
   "Win32_System_ProcessStatus",

@@ -5,15 +5,11 @@
 //! em 50 ms, e solta linear até zero no fim; a 2ª começa 100 ms depois da 1ª.
 //! Volume 0,12.
 //!
-//! O WAV é montado uma vez e tocado da memória (`PlaySoundW` + `SND_MEMORY` +
-//! `SND_ASYNC`): sem arquivo no disco e sem travar quem chama.
+//! O WAV é montado uma vez e tocado da memória pelo `AudioPlayer` do Aylis (o mesmo do
+//! componente `Sound`, que só lê de arquivo), numa thread: sem arquivo no disco e sem travar
+//! quem chama.
 
 use std::sync::OnceLock;
-
-#[cfg(windows)]
-use windows::core::PCWSTR;
-#[cfg(windows)]
-use windows::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
 
 const RATE: u32 = 48_000;
 const VOLUME: f32 = 0.12;
@@ -75,15 +71,28 @@ fn play(wav: &'static [u8]) {
         let _ = wav;
         return;
     }
-    #[cfg(windows)]
-    #[allow(unreachable_code)]
-    unsafe {
-        // Com SND_MEMORY o "nome" é o ponteiro pros bytes do WAV.
-        let _ = PlaySoundW(PCWSTR(wav.as_ptr() as *const u16), None, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
+    // Abrir a saída de som espera o sistema: fora da thread da tela.
+    #[cfg(not(test))]
+    std::thread::spawn(move || {
+        if let Err(e) = play_now(wav) {
+            crate::log!("Sons: nao tocou ({e}).");
+        }
+    });
+}
+
+/// Toca e espera o fim (o player para ao ser solto).
+#[cfg_attr(test, allow(dead_code))]
+fn play_now(wav: &'static [u8]) -> Result<(), String> {
+    use aylis::media::{AudioPlayer, AudioSource, SymphoniaSource};
+    let opener = Box::new(move || SymphoniaSource::open(wav.to_vec(), Some("wav")).map(|s| Box::new(s) as Box<dyn AudioSource>));
+    let player = AudioPlayer::open(opener, None)?;
+    player.play();
+    // O som dura 0,33 s; o teto é para uma saída que parou de responder.
+    let started = std::time::Instant::now();
+    while player.is_playing() && started.elapsed() < std::time::Duration::from_secs(3) {
+        std::thread::sleep(std::time::Duration::from_millis(30));
     }
-    // Fora do Windows ainda sem som (vem com o áudio do Aylis).
-    #[cfg(not(windows))]
-    let _ = wav;
+    Ok(())
 }
 
 /// C5 → G5: sobe, "abrir".

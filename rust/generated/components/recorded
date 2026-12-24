@@ -143,6 +143,18 @@
     "nanos": 1794278873694150800,
     "len": 392
   },
+  "frmAreaButton": {
+    "nanos": 1798066421898478000,
+    "len": 479
+  },
+  "frmAreaFrame": {
+    "nanos": 1798066418021411800,
+    "len": 476
+  },
+  "frmAreaSelect": {
+    "nanos": 1798066425820620300,
+    "len": 479
+  },
   "frmExport": {
     "nanos": 1796433059074409600,
     "len": 10298
@@ -166,6 +178,10 @@
   "frmPrint": {
     "nanos": 1794710839674255400,
     "len": 464
+  },
+  "frmRecIndicator": {
+    "nanos": 1798066410035153500,
+    "len": 485
   },
   "frmSettings": {
     "nanos": 1794278873671938400,
