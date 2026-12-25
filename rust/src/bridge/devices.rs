@@ -966,9 +966,9 @@ pub fn on_timer(id: usize) -> bool {
         TIMER_AUDIO_METER => {
             // Fora da tela, os mics não ficam segurados pelo medidor.
             sync_meter_sessions();
-            // Suspende os medidores com o player aberto: a sidebar está atrás do
-            // modal e atualizá-la só gera reflow inútil.
-            if !player_open() {
+            // Só com os medidores na tela: com a janela minimizada ou na bandeja, ou com o
+            // player por cima, ler os níveis e atualizar as barras é trabalho à toa.
+            if ui::is_window_shown() && !player_open() {
                 push_audio_meters_from_win();
             }
             // Independe do player: é a GRAVAÇÃO que acompanha o mudo do mic.

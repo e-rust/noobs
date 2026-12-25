@@ -1,4 +1,5 @@
-//! O registro das janelas: uma thread olha a cada 100 ms todas as janelas do NoOBS (e as de
+//! O registro das janelas: uma thread olha a cada 100 ms (500 ms com a principal minimizada ou
+//! na bandeja) todas as janelas do NoOBS (e as de
 //! outros processos com "NoOBS" no título, como o fantasma que o Windows põe no lugar de uma
 //! janela que parou de responder) e anota no log cada mudança: aparecer, sumir, minimizar,
 //! maximizar, encobrir, com a classe, o lugar, a janela em primeiro plano e se o NoOBS está
@@ -75,7 +76,10 @@ fn vigiar(principal: isize) {
         }
         antes = agora;
         primeira = false;
-        std::thread::sleep(Duration::from_millis(100));
+        // Com a principal fora da tela (minimizada ou na bandeja), menos vezes: a janela que se
+        // procura fica aberta, e olhar a cada 100 ms gastava processador à toa.
+        let pausa = if crate::ui::is_window_shown() { 100 } else { 500 };
+        std::thread::sleep(Duration::from_millis(pausa));
     }
 }
 
