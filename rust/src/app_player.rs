@@ -785,6 +785,7 @@ pub fn toggle_fullscreen(ui: &mut Ui) {
         st.fullscreen = !st.fullscreen;
         st.fullscreen
     });
+    crate::app_view::show_title_bar(ui, !on);
     if let Some(frm) = FrmPlayer::components(ui) {
         frm.btnFullscreen.set_icon(ui, if on { "pl-fs-exit" } else { "pl-fs-enter" });
     }

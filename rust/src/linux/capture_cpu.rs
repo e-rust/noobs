@@ -156,6 +156,7 @@ impl ScreenSource {
             fps,
             restore_token: if portal { crate::config::get_config_str(TOKEN_KEY, "") } else { String::new() },
             crop: None,
+            changes: false,
         };
         let latest = Arc::new(Mutex::new(Image::default()));
         let ended = Arc::new(AtomicBool::new(false));

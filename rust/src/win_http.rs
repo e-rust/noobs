@@ -9,8 +9,8 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 
-use aylis::core::providers::{HttpCancel, HttpProvider, HttpProxy, HttpRequest, HttpStreamEvent, HTTP_CANCELLED};
-use aylis::providers::net::{http_blocking, AylisHttpProvider};
+use aylis::core::providers::{HttpCancel, HttpProvider, HttpProxy, HttpRequest, HttpStreamEvent};
+use aylis::providers::net::{http_blocking, AylisHttpProvider, HttpErrorKind};
 
 #[derive(Debug, Clone, Copy)]
 pub struct Timeouts {
@@ -153,7 +153,7 @@ pub fn request(req: &Request) -> Result<Response, HttpError> {
     }
     match res {
         Ok(r) => Ok(Response { status: u32::from(r.status), body: r.body }),
-        Err(e) if e == HTTP_CANCELLED => Err(error("abort", e)),
+        Err(e) if e.kind == HttpErrorKind::Cancelled => Err(error("abort", e)),
         Err(e) => Err(error("conectar", e)),
     }
 }

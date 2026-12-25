@@ -1241,7 +1241,6 @@ fn item_of(ui: &Ui, combo: g::ComboBox) -> usize {
     combo.item_index(ui).max(0) as usize
 }
 
-/// Os itens de um combo numa linha só (`;` separa; um `;` no texto vira `,`).
 /// Os itens de um combo e o escolhido.
 fn fitems(ui: &mut Ui, combo: Option<g::ComboBox>, items: &[String], index: usize) {
     let Some(combo) = combo else { return };

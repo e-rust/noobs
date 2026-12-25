@@ -644,6 +644,7 @@ fn open_edit(ui: &mut Ui, parent: ComponentId, rgba: Vec<u8>, w: i32, h: i32) ->
     let f = FrmPrint::create_in(ui, parent).map_err(|e| e.to_string())?;
     let form = f.form.id;
     f.form.set_align(ui, Align::Contents);
+    crate::app_view::below_title(ui, form);
     f.form.set_visible(ui, true);
     f.imgShot.set_visible(ui, false);
     ui.layout();
@@ -1165,20 +1166,19 @@ fn handle_px(k: f32) -> f32 {
     sx(k, 8.0)
 }
 
-/// A alça sob `p` (com folga em volta, para pegar fácil); fora delas, qualquer ponto da borda
-/// puxa aquele lado.
+/// A alça sob `p`: por dentro da área, o quadradinho à vista; por fora, com folga em volta. O
+/// resto da borda não muda o tamanho: é da ferramenta, para desenhar até ela.
 fn handle_at(r: RectF, p: PointF, k: f32) -> Option<Grab> {
+    let reach = if r.contains(p) { handle_px(k) / 2.0 } else { sx(k, 7.0) };
+    handles(r).find(|(c, _)| (p.x - c.x).abs() <= reach && (p.y - c.y).abs() <= reach).map(|(_, g)| g)
+}
+
+/// `p` rente à borda, pelo lado de fora, vai para dentro da área: a mira de quem começa a
+/// desenhar bem na borda escapa por uns pixels.
+fn onto_area(r: RectF, p: PointF, k: f32) -> PointF {
     let reach = sx(k, 7.0);
-    if let Some((_, g)) = handles(r).find(|(c, _)| (p.x - c.x).abs() <= reach && (p.y - c.y).abs() <= reach) {
-        return Some(g);
-    }
-    let along_x = p.x >= r.x - reach && p.x <= r.right() + reach;
-    let along_y = p.y >= r.y - reach && p.y <= r.bottom() + reach;
-    let left = along_y && (p.x - r.x).abs() <= reach;
-    let right = along_y && !left && (p.x - r.right()).abs() <= reach;
-    let top = along_x && (p.y - r.y).abs() <= reach;
-    let bottom = along_x && !top && (p.y - r.bottom()).abs() <= reach;
-    (left || right || top || bottom).then_some(Grab::Edges { left, top, right, bottom })
+    let q = PointF::new(p.x.min(r.right() - 1.0).max(r.x), p.y.min(r.bottom() - 1.0).max(r.y));
+    if (p.x - q.x).abs() <= reach && (p.y - q.y).abs() <= reach { q } else { p }
 }
 
 /// Altura de uma linha de texto do tamanho `size` (a da Segoe UI).
@@ -2405,7 +2405,13 @@ fn stage_down(ui: &mut Ui, e: &PointerEvent) {
     let snap_at = with(|s| snap_target(s, p)).filter(|_| editing && sel.is_some() && shift_held(e.modifiers.shift));
     // Um texto já escrito (com qualquer ferramenta), ou a moldura do que estava sendo digitado:
     // arrastar o leva; o clique volta a editar. As alças da área valem mais.
-    if snap_at.is_none() && sel.is_some_and(|r| handle_at(r, p, k).is_none()) {
+    let edge = sel.filter(|_| editing).and_then(|r| handle_at(r, p, k));
+    let at = p;
+    let p = match sel {
+        Some(r) if editing && edge.is_none() => onto_area(r, p, k),
+        _ => p,
+    };
+    if snap_at.is_none() && sel.is_some() && edge.is_none() {
         let framed = left.filter(|(m, b)| b.contains(p) && ui.contains(*m)).map(|(m, _)| m);
         if let Some(memo) = framed.or_else(|| text_under(ui, p)) {
             end_typing(ui);
@@ -2417,10 +2423,10 @@ fn stage_down(ui: &mut Ui, e: &PointerEvent) {
     }
     // Uma alça (com qualquer ferramenta) puxa os lados; dentro, sem ferramenta, arrastar
     // move a área inteira (com o Shift, sobre uma janela, vale o encaixe).
-    let grab = sel.filter(|_| editing).and_then(|r| handle_at(r, p, k).or_else(|| (tool.is_none() && snap_at.is_none() && r.contains(p)).then_some(Grab::Move)).map(|g| (g, r)));
+    let grab = sel.filter(|_| editing).and_then(|r| edge.or_else(|| (tool.is_none() && snap_at.is_none() && r.contains(p)).then_some(Grab::Move)).map(|g| (g, r)));
     if let Some((g, r)) = grab {
         end_typing(ui);
-        with(|s| s.adjust = Some((g, p, r)));
+        with(|s| s.adjust = Some((g, at, r)));
         return;
     }
     if let Some(r) = snap_at {
@@ -2501,6 +2507,7 @@ fn cursor_at(p: PointF) -> &'static str {
         if let Some(g) = handle_at(r, p, s.k) {
             return grab_cursor(g);
         }
+        let p = onto_area(r, p, s.k);
         match (r.contains(p), s.tool) {
             (true, None) => "move",
             (true, Some(Tool::Text | Tool::Ocr)) => "text",
@@ -2589,8 +2596,11 @@ fn stage_move(ui: &mut Ui, e: &PointerEvent) {
     // A prévia do Ponteiro segue o mouse dentro da área (fora dela e nas alças, some).
     let on_text = with(|s| s.text_box.is_some_and(|b| b.contains(p))) || text_under(ui, p).is_some();
     let on_handle = with(|s| s.sel.is_some_and(|r| handle_at(r, p, s.k).is_some()));
-    let inside = !on_text && !on_handle && with(|s| s.tool == Some(Tool::Pointer) && s.sel.filter(|_| s.editing).is_some_and(|r| r.contains(p)));
-    move_preview(ui, inside.then_some(p));
+    let preview = with(|s| {
+        let r = s.sel.filter(|_| s.editing && s.tool == Some(Tool::Pointer) && !on_text && !on_handle)?;
+        Some(onto_area(r, p, s.k)).filter(|p| r.contains(*p))
+    });
+    move_preview(ui, preview);
     // Sobre um texto já escrito, ou a moldura do que se digita: dá para arrastar.
     set_cursor(ui, if on_text && !on_handle { "move" } else { cursor_at(p) });
 }

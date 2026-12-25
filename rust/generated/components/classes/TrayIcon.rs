@@ -19,11 +19,11 @@ impl aylis::prelude::FromSender for TrayIcon {
 }
 
 impl TrayIcon {
-    pub fn icons(self, ui: &Ui) -> String {
-        handles::text(ui, handles::read(ui, self.id, "icons"))
+    pub fn icons(self, ui: &Ui) -> Vec<String> {
+        handles::read_list(ui, self.id, "icons")
     }
-    pub fn set_icons(self, ui: &mut Ui, value: impl Into<String>) {
-        handles::write(ui, self.id, "icons", Into::<String>::into(value))
+    pub fn set_icons(self, ui: &mut Ui, value: &[impl AsRef<str>]) {
+        handles::write(ui, self.id, "icons", handles::list_value(value))
     }
     pub fn interval(self, ui: &Ui) -> f64 {
         handles::read(ui, self.id, "interval").and_then(|v| v.to_f64().ok()).unwrap_or_default()

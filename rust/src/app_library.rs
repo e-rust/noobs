@@ -204,7 +204,7 @@ fn search_text(it: &RecItem) -> String {
 
 /// Os selos do cartão: codec (em destaque quando é por hardware), fps, nível
 /// de qualidade e o ícone da transcrição.
-fn badges(it: &RecItem) -> String {
+fn badges(it: &RecItem) -> Vec<String> {
     let mut out = Vec::new();
     if is_print(&it.id) {
         out.push("PNG".to_owned());
@@ -222,7 +222,7 @@ fn badges(it: &RecItem) -> String {
     if it.transcript == "ok" {
         out.push("icon:list".into());
     }
-    out.join(";")
+    out
 }
 
 fn folder_meta(count: i64, size_text: &str) -> String {
@@ -414,7 +414,7 @@ fn add_rec_card(ui: &mut Ui, grid: ComponentId, it: &RecItem) {
     card.set_title(ui, it.name.as_str());
     card.set_subtitle(ui, it.size_text.as_str());
     card.set_duration(ui, format_duration(it.duration));
-    card.set_badges(ui, badges(it));
+    card.set_badges(ui, &badges(it));
     card.set_hint(ui, format_full_date(&it.date));
     card.set_selected(ui, order > 0);
     card.set_order(ui, order as i64);
@@ -1297,40 +1297,23 @@ pub fn crumb(_ui: &mut Ui, args: &EventArgs) {
     }
 }
 
-/// O título e as ações numa linha só, se couberem; senão as ações descem (quem quebra a
-/// linha é o `flowLibHead`). Devolve a altura que ocupam.
+/// O título toma a linha toda, e a busca e as ações ficam na de baixo (quem quebra a linha é
+/// o `flowLibHead`). Devolve a altura que ocupam.
 fn fit_head(ui: &mut Ui) -> f32 {
     let Some(frm) = FrmMain::components(ui) else { return 0.0 };
     let avail = ui.bounds(frm.lyLibrary.id).map(|b| b.width - 44.0).filter(|w| *w > 0.0).unwrap_or(1100.0);
-    let mut font = TextStyle::default();
-    font.font.family = "Segoe UI".into();
-    font.font.size = 11.0;
-    let meta = frm.lblLibMeta.text(ui);
-    let text = frm.lblRecordings.width(ui) as f32 + 8.0 + ui.measure_text(&meta, &font).width.ceil() + 4.0;
-    let title = text.min(avail);
-    // Na mesma linha, o título toma a sobra e as ações ficam à direita.
-    let beside = (avail - frm.flowLibHead.gap(ui) as f32 - frm.lyLibTools.width(ui) as f32).floor();
-    let one_line = title <= beside;
-    let height = if one_line { 30.0 } else { 22.0 + 10.0 + 30.0 };
-    frm.lyLibHeader.set_width(ui, f64::from(if one_line { beside } else { title }));
-    frm.flowLibHead.set_height(ui, f64::from(height));
-    height
+    frm.lyLibHeader.set_width(ui, f64::from(avail));
+    frm.flowLibHead.height(ui) as f32
 }
 
-/// A largura mudou: as grades refazem as linhas e o título ganha ou perde as ações ao lado.
+/// A largura mudou: as grades refazem as linhas e o título acompanha.
 pub fn resized(ui: &mut Ui) {
     let cols = columns(ui);
     if with(|st| st.cols) != cols {
         render(ui);
         return;
     }
-    let Some(frm) = FrmMain::components(ui) else { return };
-    let before = frm.flowLibHead.height(ui);
-    let after = f64::from(fit_head(ui));
-    if before != after {
-        let h = frm.lyLibrary.height(ui);
-        frm.lyLibrary.set_height(ui, h + after - before);
-    }
+    fit_head(ui);
 }
 
 /// Ctrl+X / Ctrl+V / Backspace na biblioteca.
@@ -1554,10 +1537,10 @@ mod tests {
 
     /// Os grupos são instâncias do frame `fraLibGroup` (só o que varia sai do código), e
     /// os cartões, dos frames `fraRecCard`/`fraFolderCard`.
-    /// As ações ficam ao lado do título quando cabem e embaixo quando não, sem invadir o que
-    /// vem depois.
+    /// A busca e as ações ficam embaixo do título em qualquer largura, à esquerda e sem invadir
+    /// o que vem depois.
     #[test]
-    fn the_tools_share_the_title_line_when_they_fit() {
+    fn the_tools_stay_below_the_title() {
         let mut app = app();
         let ui = &mut app.ui;
         ui.create_form("frmMain").unwrap();
@@ -1567,7 +1550,7 @@ mod tests {
         });
         render(ui);
         let frm = FrmMain::components(ui).unwrap();
-        for (width, one_line) in [(1600.0, true), (900.0, false), (1600.0, true)] {
+        for width in [1600.0, 900.0, 1600.0] {
             ui.control_mut(frm.form.id).unwrap().set_rect(0.0, 0.0, width, 900.0);
             ui.layout();
             resized(ui);
@@ -1575,13 +1558,7 @@ mod tests {
             let title = ui.absolute_rect(frm.lyLibHeader.id).unwrap();
             let tools = ui.absolute_rect(frm.lyLibTools.id).unwrap();
             let next = ui.absolute_rect(frm.lyLibContent.id).unwrap();
-            if one_line {
-                assert!(tools.x >= title.x + title.width && tools.y <= title.y, "a {width}: {title:?} {tools:?}");
-                let right = next.x + next.width;
-                assert!((tools.x + tools.width - right).abs() <= 1.0, "a {width}: ações à direita ({tools:?} em {right})");
-            } else {
-                assert!(tools.x == title.x && tools.y >= title.y + title.height, "a {width}: {title:?} {tools:?}");
-            }
+            assert!(tools.x == title.x && tools.y >= title.y + title.height, "a {width}: {title:?} {tools:?}");
             assert!(next.y >= tools.y + tools.height, "a {width}: {tools:?} sobre {next:?}");
         }
     }

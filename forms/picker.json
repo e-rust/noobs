@@ -9,47 +9,97 @@
       {
         "class": "Panel",
         "name": "pnlPicker",
-        "style": "scrim",
         "align": "client",
+        "style": "scrim",
         "on_click": "picker_close",
         "children": [
           {
             "class": "Panel",
             "name": "pnlPickerDialog",
-            "style": "dialog",
-            "align": "center",
             "width": 680,
             "height": 560,
+            "align": "center",
             "padding": [20, 16, 20, 20],
+            "style": "dialog",
             "children": [
               {
                 "class": "Layout",
                 "name": "lyPickerHeader",
-                "align": "top",
                 "height": 52,
+                "align": "top",
                 "children": [
-                  { "class": "Button", "name": "btnPickerClose", "hint": "Fechar", "style": "tool", "icon": "close", "icon_size": 14, "text": "", "align": "right", "width": 28, "margins": [6, 2, 0, 22], "on_click": "picker_close" },
-                  { "class": "Button", "name": "btnPickerRefresh", "hint": "Atualizar lista", "style": "tool", "icon": "refresh", "icon_size": 14, "text": "", "align": "right", "width": 28, "margins": [6, 2, 0, 22], "on_click": "picker_refresh" },
+                  {
+                    "class": "Button",
+                    "name": "btnPickerClose",
+                    "icon": "close",
+                    "icon_size": 14,
+                    "width": 28,
+                    "align": "right",
+                    "margins": [6, 2, 0, 22],
+                    "style": "tool",
+                    "hint": "Fechar",
+                    "on_click": "picker_close"
+                  },
+                  {
+                    "class": "Button",
+                    "name": "btnPickerRefresh",
+                    "icon": "refresh",
+                    "icon_size": 14,
+                    "width": 28,
+                    "align": "right",
+                    "margins": [6, 2, 0, 22],
+                    "style": "tool",
+                    "hint": "Atualizar lista",
+                    "on_click": "picker_refresh"
+                  },
                   {
                     "class": "Layout",
                     "name": "lyPickerTitles",
                     "align": "client",
                     "children": [
-                      { "class": "Label", "name": "lblPickerTitle", "style": "title", "align": "top", "height": 20, "text": "Capturar" },
-                      { "class": "Label", "name": "lblPickerSubtitle", "style": "body", "align": "client", "wrap": true, "v_align": "leading", "text": "" }
+                      {
+                        "class": "Label",
+                        "name": "lblPickerTitle",
+                        "text": "Capturar",
+                        "align": "top",
+                        "style": "title"
+                      },
+                      {
+                        "class": "Label",
+                        "name": "lblPickerSubtitle",
+                        "v_align": "leading",
+                        "wrap": true,
+                        "align": "client",
+                        "style": "body"
+                      }
                     ]
                   }
                 ]
               },
-              { "class": "Rectangle", "name": "lnPicker", "style": "sep", "align": "top", "height": 1, "margins": [-20, 8, -20, 14] },
+              {
+                "class": "Rectangle",
+                "name": "lnPicker",
+                "height": 1,
+                "align": "top",
+                "margins": [-20, 8, -20, 14],
+                "style": "sep"
+              },
               {
                 "class": "Layout",
                 "name": "lyPickerMode",
-                "align": "top",
                 "height": 34,
+                "align": "top",
                 "margins": [0, 0, 0, 14],
                 "children": [
-                  { "class": "SegmentedControl", "name": "segPickerMode", "align": "left", "width": 220, "items": "Janela;Área", "icons": "window;crop", "on_change": "picker_mode" }
+                  {
+                    "class": "SegmentedControl",
+                    "name": "segPickerMode",
+                    "items": ["Janela", "Área"],
+                    "icons": ["window", "crop"],
+                    "on_change": "picker_mode",
+                    "width": 220,
+                    "align": "left"
+                  }
                 ]
               },
               {
@@ -60,21 +110,53 @@
                   {
                     "class": "Layout",
                     "name": "lyPickerTools",
-                    "align": "top",
                     "height": 32,
+                    "align": "top",
                     "margins": [0, 0, 0, 12],
                     "children": [
-                      { "class": "Chip", "name": "chipAppAudio", "hint": "Grava também o som que só este programa toca, numa faixa própria com o nome dele. O som do sistema continua nas faixas de sempre.", "align": "right", "width": 190, "margins": [10, 1, 0, 1], "checkable": true, "icon": "volume", "text": "Gravar o som do app", "on_change": "picker_audio" },
-                      { "class": "Edit", "name": "edPickerSearch", "align": "client", "placeholder": "Filtrar janelas...", "on_change": "picker_search" }
+                      {
+                        "class": "Chip",
+                        "name": "chipAppAudio",
+                        "text": "Gravar o som do app",
+                        "icon": "volume",
+                        "checkable": true,
+                        "on_change": "picker_audio",
+                        "width": 190,
+                        "align": "right",
+                        "margins": [10, 1, 0, 1],
+                        "hint": "Grava também o som que só este programa toca, numa faixa própria com o nome dele. O som do sistema continua nas faixas de sempre."
+                      },
+                      {
+                        "class": "Edit",
+                        "name": "edPickerSearch",
+                        "placeholder": "Filtrar janelas...",
+                        "on_change": "picker_search",
+                        "align": "client"
+                      }
                     ]
                   },
-                  { "class": "Label", "name": "lblPickerEmpty", "style": "body", "align": "top", "height": 93, "h_align": "center", "visible": false, "text": "" },
+                  {
+                    "class": "Label",
+                    "name": "lblPickerEmpty",
+                    "h_align": "center",
+                    "height": 93,
+                    "align": "top",
+                    "visible": false,
+                    "style": "body"
+                  },
                   {
                     "class": "ScrollBox",
                     "name": "scrPickerGrid",
                     "align": "client",
                     "children": [
-                      { "class": "FlowLayout", "name": "flowPickerGrid", "align": "top", "height": 100, "gap": 12, "line_gap": 12 }
+                      {
+                        "class": "FlowLayout",
+                        "name": "flowPickerGrid",
+                        "gap": 12,
+                        "line_gap": 12,
+                        "height": 100,
+                        "align": "top"
+                      }
                     ]
                   }
                 ]
@@ -85,29 +167,73 @@
                 "align": "client",
                 "visible": false,
                 "children": [
-                  { "class": "Label", "name": "lblAreaStep1", "style": "body", "align": "top", "height": 36, "wrap": true, "v_align": "leading", "text": "Os monitores escurecem: arraste para escolher a área e solte para começar a gravar. Esc cancela." },
-                  { "class": "Label", "name": "lblAreaStep2", "style": "body", "align": "top", "height": 36, "wrap": true, "v_align": "leading", "margins": [0, 6, 0, 0], "text": "Durante a gravação, segure Ctrl+Shift e clique no botão do canto da moldura para mover ou redimensionar a área. Ctrl+Shift+clique de novo, Enter ou Esc terminam." },
+                  {
+                    "class": "Label",
+                    "name": "lblAreaStep1",
+                    "text": "Os monitores escurecem: arraste para escolher a área e solte para começar a gravar. Esc cancela.",
+                    "v_align": "leading",
+                    "wrap": true,
+                    "height": 36,
+                    "align": "top",
+                    "style": "body"
+                  },
+                  {
+                    "class": "Label",
+                    "name": "lblAreaStep2",
+                    "text": "Durante a gravação, segure Ctrl+Shift e clique no botão do canto da moldura para mover ou redimensionar a área. Ctrl+Shift+clique de novo, Enter ou Esc terminam.",
+                    "v_align": "leading",
+                    "wrap": true,
+                    "height": 36,
+                    "align": "top",
+                    "margins": [0, 6, 0, 0],
+                    "style": "body"
+                  },
                   {
                     "class": "FlowLayout",
                     "name": "lyAreaOptions",
-                    "align": "top",
                     "height": 32,
+                    "align": "top",
                     "margins": [0, 14, 0, 0],
-                    "gap": 8,
                     "children": [
-                      { "class": "Chip", "name": "chipTimelapse", "hint": "Grava só quando a área muda: entra 1 s antes e 1 s depois de cada mudança, e o tempo parado é cortado do arquivo. O áudio segue o mesmo corte. Cada atalho de área tem o próprio Timelapse, na aba Atalhos.", "width": 120, "height": 30, "checkable": true, "icon": "clock", "text": "Timelapse", "on_change": "picker_timelapse" },
-                      { "class": "Chip", "name": "chipTimelapseCursor", "hint": "Ligado, mexer o mouse sobre a área já faz gravar. Desligado, só as mudanças na imagem contam.", "width": 230, "height": 30, "checkable": true, "text": "Cursor conta como movimento", "on_change": "picker_timelapse_cursor" }
+                      {
+                        "class": "Chip",
+                        "name": "chipTimelapse",
+                        "text": "Timelapse",
+                        "icon": "clock",
+                        "checkable": true,
+                        "on_change": "picker_timelapse",
+                        "width": 120,
+                        "height": 30,
+                        "hint": "Grava só quando a área muda: entra 1 s antes e 1 s depois de cada mudança, e o tempo parado é cortado do arquivo. O áudio segue o mesmo corte. Cada atalho de área tem o próprio Timelapse, na aba Atalhos."
+                      },
+                      {
+                        "class": "Chip",
+                        "name": "chipTimelapseCursor",
+                        "text": "Cursor conta como movimento",
+                        "checkable": true,
+                        "on_change": "picker_timelapse_cursor",
+                        "width": 230,
+                        "height": 30,
+                        "hint": "Ligado, mexer o mouse sobre a área já faz gravar. Desligado, só as mudanças na imagem contam."
+                      }
                     ]
                   },
                   {
                     "class": "FlowLayout",
                     "name": "lyAreaButtons",
-                    "align": "top",
                     "height": 36,
+                    "align": "top",
                     "margins": [0, 16, 0, 0],
-                    "gap": 8,
                     "children": [
-                      { "class": "Button", "name": "btnSelectArea", "icon": "crop", "text": "Selecionar área", "width": 170, "height": 34, "on_click": "picker_select_area" }
+                      {
+                        "class": "Button",
+                        "name": "btnSelectArea",
+                        "text": "Selecionar área",
+                        "icon": "crop",
+                        "width": 170,
+                        "height": 34,
+                        "on_click": "picker_select_area"
+                      }
                     ]
                   }
                 ]

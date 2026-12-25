@@ -56,7 +56,7 @@ fn subtitle(p: &Picker) -> String {
 fn apply_texts(ui: &mut Ui) {
     if let Some(frm) = FrmPicker::components(ui) {
         frm.edPickerSearch.set_placeholder(ui, lang::tr("Filtrar janelas..."));
-        frm.segPickerMode.set_items(ui, format!("{};{}", lang::tr("Janela"), lang::tr("Área")));
+        frm.segPickerMode.set_items(ui, &[lang::tr("Janela"), lang::tr("Área")]);
     }
 }
 
@@ -118,7 +118,8 @@ fn render(ui: &mut Ui) {
 fn fit_dialog(ui: &mut Ui) {
     let header = 52.0 + 23.0 + 48.0;
     let content = 44.0 + 2.0 * (CARD_H + 12.0);
-    let max = main_form().and_then(|f| ui.bounds(f)).map_or(800.0, |b| b.height - 48.0);
+    let title = crate::app_view::title_height(ui);
+    let max = main_form().and_then(|f| ui.bounds(f)).map_or(800.0, |b| b.height - title - 48.0);
     let h = (16.0 + header + content + 20.0).min(max).max(260.0);
     if let Some(cb) = FrmPicker::components(ui).map(|frm| frm.pnlPickerDialog.id).and_then(|d| ui.control_mut(d)) {
         cb.set_height(h);

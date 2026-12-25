@@ -49,6 +49,6 @@ impl TextRecognizer {
     }
     pub fn languages(self, ui: &mut Ui) -> Result<Vec<String>, String> {
         let v = handles::try_call(ui, self.id, "languages", &[])?;
-        Ok(v.to_str().unwrap_or_default().split(';').map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect())
+        Ok(v.to_list().unwrap_or_default())
     }
 }

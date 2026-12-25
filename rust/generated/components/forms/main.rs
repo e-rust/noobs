@@ -4,6 +4,9 @@
 /// aberta tem a sua; os handlers são métodos dela.
 pub struct FrmMain {
     pub form: Form,
+    pub recTitle: Rectangle,
+    pub recTitleSide: Rectangle,
+    pub barTitle: TitleBar,
     pub tbrMain: Taskbar,
     pub pnlSources: Panel,
     pub lnSourcesEdge: Rectangle,
@@ -112,6 +115,9 @@ pub struct FrmMain {
 #[derive(Clone, Copy, Debug)]
 pub struct FrmMainComponents {
     pub form: Form,
+    pub recTitle: Rectangle,
+    pub recTitleSide: Rectangle,
+    pub barTitle: TitleBar,
     pub tbrMain: Taskbar,
     pub pnlSources: Panel,
     pub lnSourcesEdge: Rectangle,
@@ -229,6 +235,9 @@ impl FrmMain {
         let mut problems: Vec<String> = Vec::new();
         let instance = Self {
             form: Form { id: root },
+            recTitle: Rectangle { id: handles::resolve(ui, root, "recTitle", "Rectangle", &mut problems) },
+            recTitleSide: Rectangle { id: handles::resolve(ui, root, "recTitleSide", "Rectangle", &mut problems) },
+            barTitle: TitleBar { id: handles::resolve(ui, root, "barTitle", "TitleBar", &mut problems) },
             tbrMain: Taskbar { id: handles::resolve(ui, root, "tbrMain", "Taskbar", &mut problems) },
             pnlSources: Panel { id: handles::resolve(ui, root, "pnlSources", "Panel", &mut problems) },
             lnSourcesEdge: Rectangle { id: handles::resolve(ui, root, "lnSourcesEdge", "Rectangle", &mut problems) },
@@ -336,6 +345,9 @@ impl FrmMain {
         }
         ui.set_form_components(root, Box::new(FrmMainComponents {
             form: instance.form,
+            recTitle: instance.recTitle,
+            recTitleSide: instance.recTitleSide,
+            barTitle: instance.barTitle,
             tbrMain: instance.tbrMain,
             pnlSources: instance.pnlSources,
             lnSourcesEdge: instance.lnSourcesEdge,
@@ -737,6 +749,8 @@ impl FrmMain {
     /// O Rectangle deste form com o nome (`None` se não há um Rectangle com ele).
     pub fn find_rectangle(&self, name: &str) -> Option<Rectangle> {
         match name {
+            "recTitle" => Some(self.recTitle),
+            "recTitleSide" => Some(self.recTitleSide),
             "lnSourcesEdge" => Some(self.lnSourcesEdge),
             "lnCard" => Some(self.lnCard),
             "lnSources" => Some(self.lnSources),
@@ -814,6 +828,19 @@ impl FrmMain {
     /// O Taskbar que disparou o evento (`None` se o `sender` não é um Taskbar deste form).
     pub fn sender_as_taskbar(&self, ui: &Ui, sender: ComponentId) -> Option<Taskbar> {
         self.find_taskbar(ui.name(sender)?)
+    }
+
+    /// O TitleBar deste form com o nome (`None` se não há um TitleBar com ele).
+    pub fn find_title_bar(&self, name: &str) -> Option<TitleBar> {
+        match name {
+            "barTitle" => Some(self.barTitle),
+            _ => None,
+        }
+    }
+
+    /// O TitleBar que disparou o evento (`None` se o `sender` não é um TitleBar deste form).
+    pub fn sender_as_title_bar(&self, ui: &Ui, sender: ComponentId) -> Option<TitleBar> {
+        self.find_title_bar(ui.name(sender)?)
     }
 
     /// O ToastStack deste form com o nome (`None` se não há um ToastStack com ele).

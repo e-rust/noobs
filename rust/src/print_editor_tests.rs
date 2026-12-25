@@ -82,19 +82,30 @@ impl Ed {
         PointerEvent { position: PointF::new(x, y), button, click_count: 1, ..Default::default() }
     }
 
+    /// O mouse em (`x`, `y`) do editor, na posição da janela: a edição começa abaixo da barra
+    /// de título.
+    fn at(&self, x: f32, y: f32) -> PointerEvent {
+        let o = with(|s| s.form).and_then(|f| self.h.ui.absolute_rect(f)).map_or(PointF::ZERO, |r| PointF::new(r.x, r.y));
+        Self::ev(x + o.x, y + o.y, PointerButton::Primary)
+    }
+
     fn down(&mut self, x: f32, y: f32) {
-        self.h.ui.pointer_move(self.form, Self::ev(x, y, PointerButton::Primary));
-        self.h.ui.pointer_down(self.form, Self::ev(x, y, PointerButton::Primary));
+        let ev = self.at(x, y);
+        self.h.ui.pointer_move(self.form, ev);
+        let ev = self.at(x, y);
+        self.h.ui.pointer_down(self.form, ev);
         self.h.settle();
     }
 
     fn mv(&mut self, x: f32, y: f32) {
-        self.h.ui.pointer_move(self.form, Self::ev(x, y, PointerButton::Primary));
+        let ev = self.at(x, y);
+        self.h.ui.pointer_move(self.form, ev);
         self.h.settle();
     }
 
     fn up(&mut self, x: f32, y: f32) {
-        self.h.ui.pointer_up(self.form, Self::ev(x, y, PointerButton::Primary));
+        let ev = self.at(x, y);
+        self.h.ui.pointer_up(self.form, ev);
         self.h.settle();
     }
 
@@ -444,21 +455,50 @@ fn refaz_a_area_copia_e_cancela() {
     take_done();
 }
 
-/// Qualquer ponto da borda da área puxa aquele lado (não só as 8 alças), com qualquer
-/// ferramenta.
+/// Com uma ferramenta, a borda desenha (por dentro, em cima e uns pixels para fora) em vez de
+/// mudar o tamanho da área; só as alças puxam.
 #[test]
-fn a_borda_toda_muda_o_tamanho() {
+fn com_ferramenta_a_borda_desenha() {
     let _t = crate::testkit::begin();
     let mut e = Ed::open();
     e.drag((100.0, 100.0), (700.0, 500.0));
+    let sel = RectF::new(100.0, 100.0, 600.0, 400.0);
     assert_eq!(with(|s| s.tool), Some(Tool::Arrow));
-    // A borda de cima, longe do meio e dos cantos: puxa só o lado de cima.
-    e.drag((200.0, 100.0), (200.0, 150.0));
-    assert_eq!(with(|s| s.sel), Some(RectF::new(100.0, 150.0, 600.0, 350.0)));
+    let w = an::WIDTH_DEFAULT;
+    e.drag((103.0, 200.0), (200.0, 250.0)); // por dentro, rente à esquerda
+    e.drag((250.0, 95.0), (300.0, 200.0)); // 5 px para fora, em cima: começa na borda
+    e.drag((704.0, 400.0), (600.0, 350.0)); // 4 px para fora, à direita
+    assert_eq!(with(|s| s.sel), Some(sel), "a área fica como estava");
+    assert_eq!(e.marks(), vec![arrow(103.0, 200.0, 200.0, 250.0, w), arrow(250.0, 100.0, 300.0, 200.0, w), arrow(699.0, 400.0, 600.0, 350.0, w)]);
+    assert_eq!(cursor_at(PointF::new(103.0, 200.0)), "crosshair", "o cursor é o da ferramenta");
+    assert_ne!(cursor_at(PointF::new(700.0, 500.0)), "crosshair", "na alça, o de puxar");
+
+    // A alça do meio da esquerda ainda puxa.
+    e.drag((101.0, 300.0), (151.0, 300.0));
+    assert_eq!(with(|s| s.sel), Some(RectF::new(150.0, 100.0, 550.0, 400.0)));
+    assert_eq!(e.marks().len(), 3, "puxar a alça não desenha");
+    e.close();
+    take_done();
+}
+
+/// Sem ferramenta, a borda fora das alças também não muda o tamanho: arrastar move a área.
+#[test]
+fn sem_ferramenta_a_borda_move() {
+    let _t = crate::testkit::begin();
+    let mut e = Ed::open();
+    e.drag((100.0, 100.0), (700.0, 500.0));
+    e.button(ShotButton::Tool(Tool::Arrow)); // a ativa: solta
+    assert_eq!(with(|s| s.tool), None);
+    // A borda de cima, longe do meio e dos cantos, uns pixels para fora.
+    e.drag((200.0, 95.0), (200.0, 125.0));
+    assert_eq!(with(|s| s.sel), Some(RectF::new(100.0, 130.0, 600.0, 400.0)));
     // A da direita, perto de baixo.
     e.drag((700.0, 450.0), (650.0, 450.0));
-    assert_eq!(with(|s| s.sel), Some(RectF::new(100.0, 150.0, 550.0, 350.0)));
-    assert!(e.marks().is_empty(), "puxar a borda não desenha");
+    assert_eq!(with(|s| s.sel), Some(RectF::new(50.0, 130.0, 600.0, 400.0)));
+    // A alça do canto puxa os dois lados.
+    e.drag((650.0, 530.0), (600.0, 500.0));
+    assert_eq!(with(|s| s.sel), Some(RectF::new(50.0, 130.0, 550.0, 370.0)));
+    assert!(e.marks().is_empty(), "nada disso desenha");
     e.close();
     take_done();
 }

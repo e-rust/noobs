@@ -1049,7 +1049,7 @@
                       {
                         "class": "ComboBox",
                         "name": "cmbExPrevSec",
-                        "items": "5 s;10 s;30 s",
+                        "items": ["5 s", "10 s", "30 s"],
                         "item_index": 1,
                         "arrow": "triangle",
                         "on_change": "export_prevsec",

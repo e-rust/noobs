@@ -126,6 +126,47 @@ fn embed_screen(ui: &mut Ui, main: ComponentId, label: &str, create: CreateScree
         form.set_fill(ui, aylis::prelude::Color::TRANSPARENT);
     }
     form.set_visible(ui, false);
+    below_title(ui, form.id);
+}
+
+/// A altura que a barra de título (`recTitle`) toma no alto da janela: zero em tela cheia.
+pub fn title_height(ui: &Ui) -> f32 {
+    g::FrmMain::components(ui).filter(|frm| frm.recTitle.visible(ui)).map_or(0.0, |frm| frm.recTitle.height(ui) as f32)
+}
+
+/// A barra de título continua as cores do que está embaixo dela: na inicial, a coluna da
+/// esquerda (`recTitleSide`) e o fundo; numa tela que cobre a janela, a cor dela.
+fn paint_title_bar(ui: &mut Ui) {
+    let Some(frm) = g::FrmMain::components(ui) else { return };
+    let settings = g::FrmSettings::components(ui).is_some_and(|s| s.form.visible(ui));
+    frm.recTitleSide.set_visible(ui, !main_covered(ui));
+    frm.recTitle.set_fill(ui, aylis::prelude::handles::ColorRef::token(if settings { "surface" } else { "background" }));
+}
+
+/// O que cobre a janela (as telas, a edição do print, a confirmação) começa abaixo da barra
+/// de título, que continua à mão.
+pub fn below_title(ui: &mut Ui, cover: ComponentId) {
+    let top = title_height(ui);
+    if let Some(cb) = ui.control_mut(cover) {
+        cb.set_margins([0.0, top, 0.0, 0.0]);
+    }
+}
+
+/// Mostra ou esconde a barra de título (a tela cheia do player), e as telas tomam o lugar dela.
+pub fn show_title_bar(ui: &mut Ui, on: bool) {
+    let Some(frm) = g::FrmMain::components(ui) else { return };
+    frm.recTitle.set_visible(ui, on);
+    let screens = [
+        g::FrmPicker::components(ui).map(|frm| frm.form.id),
+        g::FrmSettings::components(ui).map(|frm| frm.form.id),
+        g::FrmExport::components(ui).map(|frm| frm.form.id),
+        g::FrmPlayer::components(ui).map(|frm| frm.form.id),
+        g::FrmViewer::components(ui).map(|frm| frm.form.id),
+    ];
+    for id in screens.into_iter().flatten() {
+        below_title(ui, id);
+    }
+    ui.layout();
 }
 
 /// Uma tela de fundo próprio cobre a principal (Configurações, player, exportação): o que
@@ -145,6 +186,7 @@ pub fn main_covered(ui: &Ui) -> bool {
 pub fn show_form(ui: &mut Ui, form: Option<g::Form>, on: bool) {
     if let Some(form) = form {
         form.set_visible(ui, on);
+        paint_title_bar(ui);
         // Escondida, a tela fica fora do layout: ao aparecer, o tamanho já vale para quem
         // lê logo depois (a coluna das Configurações).
         ui.layout();
@@ -473,6 +515,8 @@ pub fn confirm(ui: &mut Ui, title: &str, message: &str, ok: &str, danger: bool, 
     // O diálogo é o frame `fraConfirm` (forms/view/confirm.json): aqui só o que muda por
     // pergunta (textos, ícone, botão) e as medidas, que dependem do texto e da janela.
     let Ok(dlg) = g::FraConfirm::create_in(ui, form) else { return };
+    below_title(ui, dlg.form.id);
+    let room = fb.height - title_height(ui);
     ui.on(dlg.pnlScrim.id, "on_click", |ui, _, _| confirm_close(ui, false));
     let w = 420.0f32.min(fb.width - 40.0);
     let text_w = w - 44.0 - 48.0 - 14.0;
@@ -516,7 +560,7 @@ pub fn confirm(ui: &mut Ui, title: &str, message: &str, ok: &str, danger: bool, 
         ui.on(b.id, "on_click", move |ui, _, _| confirm_close(ui, is_ok));
     }
     if let Some(cb) = ui.control_mut(dlg.pnlCard.id) {
-        cb.set_rect((fb.width - w) / 2.0, (fb.height - h) / 2.0, w, h);
+        cb.set_rect((fb.width - w) / 2.0, (room - h) / 2.0, w, h);
     }
     CONFIRM.with(|c| *c.borrow_mut() = Some((dlg.form.id, Box::new(on_ok))));
     ui.invalidate();
@@ -525,6 +569,54 @@ pub fn confirm(ui: &mut Ui, title: &str, message: &str, ok: &str, danger: bool, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// As telas abrem abaixo da barra de título, que continua à mão; em tela cheia a barra
+    /// some e elas tomam a janela inteira.
+    #[test]
+    fn the_screens_open_below_the_title_bar() {
+        let mut app = aylis::Application::bundled(crate::PROJECT).unwrap();
+        crate::generated::register(&mut app.ui);
+        let main = app.main_form;
+        let ui = &mut app.ui;
+        embed_screen(ui, main, "Player", g::FrmPlayer::create);
+        let player = g::FrmPlayer::components(ui).map(|frm| frm.form);
+        show_form(ui, player, true);
+        let player = player.unwrap().id;
+        let window = ui.bounds(main).unwrap();
+        let bar = title_height(ui);
+        assert!(bar > 0.0);
+        for (on, top) in [(true, bar), (false, 0.0), (true, bar)] {
+            show_title_bar(ui, on);
+            let b = ui.bounds(player).unwrap();
+            assert_eq!((b.y, b.width, b.height), (top, window.width, window.height - top), "barra {on}");
+        }
+    }
+
+    /// Na inicial, a barra de título tem a largura da coluna na cor dela; numa tela que cobre
+    /// a janela, uma cor só; e volta ao fechar a tela.
+    #[test]
+    fn the_title_bar_follows_the_screen_below() {
+        let mut app = aylis::Application::bundled(crate::PROJECT).unwrap();
+        crate::generated::register(&mut app.ui);
+        let main = app.main_form;
+        let ui = &mut app.ui;
+        embed_screen(ui, main, "Configurações", g::FrmSettings::create);
+        ui.layout();
+        let frm = g::FrmMain::components(ui).unwrap();
+        assert_eq!(frm.recTitleSide.width(ui), frm.pnlSources.width(ui));
+        assert_eq!(ui.bounds(frm.barTitle.id).unwrap().width, ui.bounds(main).unwrap().width);
+        // A cor é um token do tema: o `fill()` tipado só lê a cor já resolvida.
+        let fill = |ui: &Ui| format!("{:?}", ui.get_prop(frm.recTitle.id, "fill").unwrap());
+        assert!(fill(ui).contains("background"), "{}", fill(ui));
+        assert!(frm.recTitleSide.visible(ui));
+        let settings = g::FrmSettings::components(ui).map(|s| s.form);
+        show_form(ui, settings, true);
+        assert!(!frm.recTitleSide.visible(ui));
+        assert!(fill(ui).contains("surface"), "{}", fill(ui));
+        show_form(ui, settings, false);
+        assert!(frm.recTitleSide.visible(ui));
+        assert!(fill(ui).contains("background"), "{}", fill(ui));
+    }
 
     /// O diálogo é o frame `fraConfirm`: o ícone e o botão seguem o pedido, Cancelar fecha
     /// sem rodar a ação e o frame é liberado.
