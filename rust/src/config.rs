@@ -21,6 +21,9 @@ fn store() -> &'static Mutex<Map<String, Value>> {
 }
 
 pub fn config_dir() -> PathBuf {
+    // Nos testes, nunca a pasta de dados de verdade.
+    #[cfg(test)]
+    crate::testkit::isolate();
     #[cfg(windows)]
     let base = std::env::var_os("LOCALAPPDATA")
         .or_else(|| std::env::var_os("APPDATA"))

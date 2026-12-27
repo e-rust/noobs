@@ -42,7 +42,9 @@ pub struct Session {
     pub rec: PathBuf,
 }
 
-pub fn begin() -> Session {
+/// Desvia `LOCALAPPDATA`/`APPDATA` para a pasta temporária. O config chama antes de ler ou
+/// gravar: um teste sem sessão que rode primeiro também não toca no perfil real.
+pub fn isolate() {
     ENV.call_once(|| {
         // Sobras de execuções anteriores (uma pasta por processo).
         let mine = sandbox_root();
@@ -61,6 +63,10 @@ pub fn begin() -> Session {
         std::env::set_var("LOCALAPPDATA", &root);
         std::env::set_var("APPDATA", &root);
     });
+}
+
+pub fn begin() -> Session {
+    isolate();
     let guard = lock(&LOCK);
     // O que sobrou de uma sessão anterior (worker que terminou atrasado) roda
     // agora e é descartado.

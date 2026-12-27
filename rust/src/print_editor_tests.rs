@@ -768,6 +768,101 @@ fn move_e_redimensiona_a_area() {
     assert_eq!(d.area, AreaRect { x: 150 - 1920, y: 50, w: 450, h: 370 });
 }
 
+/// A tela do editor como a janela a guarda: cada quadro pinta por cima do anterior só o que
+/// foi marcado.
+struct Screen {
+    image: Vec<u8>,
+}
+
+impl Screen {
+    fn new(e: &mut Ed) -> Screen {
+        let _ = e.h.ui.take_frame(e.form);
+        Screen { image: Screen::paint(e, None) }
+    }
+
+    fn paint(e: &mut Ed, over: Option<(&[u8], RectF)>) -> Vec<u8> {
+        let service = e.h.ui.services_mut().offscreen.take().expect("o desenho fora da tela");
+        let (area, form, ui) = (over.map(|o| o.1), e.form, &mut e.h.ui);
+        let out = service.render_area_rgba(W as u32, H as u32, Color::BLACK, over, &mut |canvas| ui.paint_region(form, canvas, area));
+        e.h.ui.services_mut().offscreen = Some(service);
+        out.expect("a pintura por área")
+    }
+
+    /// O quadro depois de um movimento do mouse. Devolve quanto da tela ele repintou (de 0 a 1)
+    /// e confere que ficou igual à pintura inteira.
+    fn mv(&mut self, e: &mut Ed, x: f32, y: f32) -> f32 {
+        let ev = e.at(x, y);
+        e.h.ui.pointer_move(e.form, ev);
+        e.h.ui.process_events();
+        let painted = match e.h.ui.take_frame(e.form) {
+            aylis::core::FrameDamage::Whole => {
+                self.image = Screen::paint(e, None);
+                1.0
+            }
+            aylis::core::FrameDamage::Parts { moves, areas } => {
+                assert!(moves.is_empty());
+                for &r in &areas {
+                    self.image = Screen::paint(e, Some((&self.image, r)));
+                }
+                areas.iter().map(|r| r.width * r.height).sum::<f32>() / (W * H) as f32
+            }
+        };
+        let full = Screen::paint(e, None);
+        let wrong = self.image.chunks_exact(4).zip(full.chunks_exact(4)).position(|(a, b)| (0..3).any(|c| a[c].abs_diff(b[c]) > 48));
+        assert_eq!(wrong.map(|i| (i % W as usize, i / W as usize)), None, "sobrou desenho velho com o mouse em {x}, {y}");
+        painted
+    }
+}
+
+/// Selecionar, mover e redimensionar a área repinta só o que muda, e nunca a tela inteira a
+/// cada movimento do mouse (a issue 5: no Linux sem placa de vídeo a seleção ficava para trás).
+#[test]
+fn o_mouse_nao_repinta_a_tela_inteira() {
+    let _t = crate::testkit::begin();
+    let mut e = Ed::open();
+    let mut s = Screen::new(&mut e);
+    // Selecionando.
+    e.down(100.0, 100.0);
+    s.mv(&mut e, 700.0, 500.0);
+    for i in 1..=6 {
+        let part = s.mv(&mut e, 700.0 + 8.0 * i as f32, 500.0 + 5.0 * i as f32);
+        assert!(part < 0.4, "selecionando, repintou {part}");
+    }
+    e.up(748.0, 530.0);
+    // Puxando a alça do canto e movendo, com uma seta na área.
+    e.drag((150.0, 150.0), (300.0, 200.0));
+    e.down(748.0, 530.0);
+    s = Screen::new(&mut e);
+    for i in 1..=6 {
+        let part = s.mv(&mut e, 748.0 - 8.0 * i as f32, 530.0 - 5.0 * i as f32);
+        assert!(part < 0.6, "redimensionando, repintou {part}");
+    }
+    e.up(700.0, 500.0);
+    // Com um texto: a camada dele também se repinta, e nada fica para trás.
+    e.button(ShotButton::Tool(Tool::Text));
+    e.click(400.0, 300.0);
+    e.h.type_text("teste");
+    e.key(Key::Enter);
+    let c = memo_rect(&e.h.ui, e.texts()[0].memo).unwrap().center();
+    e.down(c.x, c.y);
+    s = Screen::new(&mut e);
+    for i in 1..=6 {
+        let part = s.mv(&mut e, c.x + 9.0 * i as f32, c.y + 6.0 * i as f32);
+        assert!(part < 0.3, "levando o texto, repintou {part}");
+    }
+    e.up(c.x + 54.0, c.y + 36.0);
+    e.button(ShotButton::Tool(Tool::Text)); // a ativa: solta
+    e.down(300.0, 400.0);
+    s = Screen::new(&mut e);
+    for i in 1..=6 {
+        let part = s.mv(&mut e, 300.0 + 7.0 * i as f32, 400.0 + 4.0 * i as f32);
+        assert!(part < 1.0, "movendo a área com texto, repintou {part}");
+    }
+    e.up(342.0, 424.0);
+    e.close();
+    take_done();
+}
+
 /// Retângulo: arrastar dentro da área demarca de canto a canto, na cor e na espessura
 /// escolhidas; um risco sem altura não vira retângulo.
 #[test]

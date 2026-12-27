@@ -1452,6 +1452,12 @@ fn set_selection(ui: &mut Ui, new: Option<RectF>) {
     for r in selection_edges(old, new, k) {
         damage_stage_part(ui, r);
     }
+    // As palavras lidas entram e saem inteiras (o meio delas), e vão além da faixa da borda.
+    if with(|s| s.editing && s.tool == Some(Tool::Ocr) && !words(s).is_empty()) {
+        for r in old.into_iter().chain(new) {
+            damage_stage_part(ui, r);
+        }
+    }
     place_texts(ui);
 }
 
@@ -1467,6 +1473,7 @@ fn place_texts(ui: &mut Ui) {
     if let Some(cb) = ui.control_mut(layer) {
         cb.set_rect(sel.x, sel.y, sel.width, sel.height);
     }
+    let empty = memos.is_empty();
     if dx != 0.0 || dy != 0.0 {
         for m in memos {
             if let Some(cb) = ui.control_mut(m) {
@@ -1476,7 +1483,12 @@ fn place_texts(ui: &mut Ui) {
         }
     }
     with(|s| s.texts_at = (sel.x, sel.y));
-    ui.invalidate();
+    // Sem textos não há o que refazer: isto roda a cada movimento do mouse, e repintar a tela
+    // inteira atrasava a seleção nas máquinas sem placa de vídeo (a issue 5). O texto novo
+    // refaz o layout quando nasce, já com a camada no lugar.
+    if !empty {
+        ui.invalidate_form(layer);
+    }
     update_text_box(ui);
 }
 
@@ -1514,7 +1526,7 @@ fn put_text(ui: &mut Ui, memo: ComponentId, x: f32, y: f32) {
     if let Some(cb) = ui.control_mut(memo) {
         cb.set_position(x, y);
     }
-    ui.invalidate();
+    ui.invalidate_form(memo);
     update_text_box(ui);
 }
 
@@ -1529,8 +1541,18 @@ fn edit_text(ui: &mut Ui, memo: ComponentId) {
     let _ = ui.set_prop(memo, "sel_length", 0i64);
 }
 
-/// Remonta a barra e a dica pelo estado e repinta.
+/// Remonta a barra e a dica pelo estado e repinta a tela do print inteira (o que mais mudou
+/// junto: uma marca desfeita, a cor de um texto).
 fn refresh_bar(ui: &mut Ui) {
+    move_bar(ui);
+    if with(|s| s.bar.is_some()) {
+        ui.invalidate();
+    }
+}
+
+/// Remonta a barra e a dica pelo estado e repinta só as duas: para o que roda a cada
+/// movimento do mouse.
+fn move_bar(ui: &mut Ui) {
     let (bar_id, old_tip, area) = with(|s| {
         let old_tip = layout_tip(s).map(|t| t.1);
         if !s.picker && !s.hue_drag {
@@ -1550,7 +1572,7 @@ fn refresh_bar(ui: &mut Ui) {
                 cb.set_rect(r.x, r.y, r.width, r.height);
             }
             let _ = ui.set_prop(bar_id, "visible", true);
-            ui.invalidate();
+            ui.invalidate_form(bar_id);
         }
         None => {
             let _ = ui.set_prop(bar_id, "visible", false);
@@ -2543,7 +2565,7 @@ fn stage_move(ui: &mut Ui, e: &PointerEvent) {
         let b = with(|s| limits(s));
         let r = adjusted(r0.offset(-b.x, -b.y), g, p.x - from.x, p.y - from.y, b.width, b.height);
         set_selection(ui, Some(r.offset(b.x, b.y)));
-        refresh_bar(ui);
+        move_bar(ui);
         return;
     }
     // O traço livre: um ponto a cada passo do mouse; repinta só o pedaço novo.
