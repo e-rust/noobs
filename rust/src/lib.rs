@@ -164,6 +164,8 @@ mod media_tests;
 /// Ponto de entrada do exe (o `main.rs` só chama isto): o crate é lib + bin
 /// pra que os testes em `tests/` enxerguem os módulos.
 pub fn run_app() {
+    // O codificador AV2 é este mesmo exe: antes do log, da instância única e das janelas.
+    ffi::av2_worker::run_if_asked();
     let cmd = win::cmdline_lower();
     log::init_log();
     log!("===== NoOBS startup ({}) =====", version::APP_VERSION);

@@ -6,14 +6,19 @@
 //! e o AVM atrás destas funções fixas: uma versão nova deles pede só trocar a DLL.
 //! [`API_VERSION`] muda junto com as assinaturas.
 //!
+//! O codificador roda num processo só dele ([`super::av2_worker`]): se ele cai ou fica sem
+//! memória, só a exportação falha. O decodificador roda neste.
+//!
 //! No arquivo o AV2 vai em MKV, na forma genérica (`V_MS/VFW/FOURCC` com o fourcc `AV02`): não
 //! existe ainda um padrão de AV2 para MKV nem para MP4. Um pacote por quadro mostrado; o de
 //! 2 bytes guarda só o instante de um quadro que o decodificador mostra sozinho.
 
 use std::cell::Cell;
 use std::ffi::{c_char, c_int, c_void};
+use std::sync::mpsc::TryRecvError;
 use std::sync::OnceLock;
 
+use super::av2_worker::{self, Fail, Msg, Worker};
 use super::ffmpeg::{self, AVCodecParameters, AVFrame, AVPacket, CodecCtx, AVERROR_EAGAIN, AVERROR_EOF, AV_CODEC_ID_NONE, AV_PIX_FMT_YUV420P};
 use crate::{dll_api, log};
 
@@ -26,7 +31,7 @@ const LIB_ENC: &str = "libnoobs-av2-enc.so";
 #[cfg(not(windows))]
 const LIB_DEC: &str = "libnoobs-av2-dec.so";
 
-const API_VERSION: c_int = 1;
+const API_VERSION: c_int = 2;
 
 /// O nome do encoder AV2 no vocabulário do libavcodec (que não o tem): o `lib` diz "software".
 pub const AV2_ENCODER: &str = "libsvtav2";
@@ -46,6 +51,7 @@ dll_api! {
     fn nb_av2_enc_send(h: *mut c_void, planes: *const *const u8, strides: *const c_int, pts: i64) -> c_int;
     fn nb_av2_enc_receive(h: *mut c_void, data: *mut *const u8, size: *mut c_int, pts: *mut i64, key: *mut c_int) -> c_int;
     fn nb_av2_enc_close(h: *mut c_void);
+    fn nb_av2_enc_waiting() -> c_int;
 }
 
 dll_api! {
@@ -128,21 +134,134 @@ pub unsafe fn mark_stream(par: &mut AVCodecParameters, width: c_int, height: c_i
 // ---------------------------------------------------------------------------
 
 /// O que o codificador tem para entregar.
-pub enum Av2Out<'a> {
-    Packet { data: &'a [u8], pts: i64, key: bool },
+pub enum Av2Out {
+    Packet { data: Vec<u8>, pts: i64, key: bool },
     /// Nada pronto agora (ele segura dezenas de quadros).
     Empty,
     End,
     Failed,
 }
 
+/// O codificador, rodando num processo só dele ([`super::av2_worker`]).
 pub struct Av2Enc {
-    a: &'static EncApi,
-    h: *mut c_void,
+    worker: Worker,
+    header: Vec<u8>,
+    planes: [(usize, usize); 3],
+    ended: bool,
+    fail: Option<Fail>,
 }
 
 impl Av2Enc {
     /// `crf`: 0 (melhor) a 255. `keyint`: quadros entre os quadros-chave.
+    pub fn open(width: c_int, height: c_int, fps: c_int, crf: c_int, keyint: c_int) -> Result<Self, Fail> {
+        let mut worker = Worker::start([width, height, fps, crf, keyint]).map_err(|e| match e.kind() {
+            std::io::ErrorKind::OutOfMemory => Fail::NoMemory,
+            _ => Fail::Other(e.to_string()),
+        })?;
+        match worker.messages.recv() {
+            Ok(Msg::Header(header)) => Ok(Self { worker, header, planes: av2_worker::planes(width, height), ended: false, fail: None }),
+            Ok(Msg::Error(e)) => Err(Fail::Other(e)),
+            _ => Err(worker.why()),
+        }
+    }
+
+    /// O cabeçalho da sequência.
+    pub fn header(&self) -> &[u8] {
+        &self.header
+    }
+
+    /// O codificador está parado à espera de memória?
+    pub fn waiting_memory(&self) -> bool {
+        self.worker.waiting()
+    }
+
+    /// Entrega um quadro YUV420P (copiado). `None` = acabou. Espera lugar na fila chamando `step`
+    /// (com [`Av2Enc::waiting_memory`]); `false` dele desiste, e aí não há [`Av2Enc::fail`].
+    pub fn send(&mut self, frame: Option<&AVFrame>, pts: i64, step: &mut dyn FnMut(bool) -> bool) -> bool {
+        let ok = match frame {
+            Some(f) => {
+                let mut data = match self.worker.buffer(step) {
+                    Ok(b) => b,
+                    Err(gone) => {
+                        if gone {
+                            self.failed();
+                        }
+                        return false;
+                    }
+                };
+                for (k, (w, h)) in self.planes.into_iter().enumerate() {
+                    for y in 0..h as isize {
+                        // SAFETY: um quadro YUV420P do tamanho com que o codificador abriu.
+                        let row = unsafe { std::slice::from_raw_parts(f.data[k].offset(y * f.linesize[k] as isize), w) };
+                        data.extend_from_slice(row);
+                    }
+                }
+                self.worker.send_frame(pts, data)
+            }
+            None => self.worker.send_finish(),
+        };
+        if !ok {
+            self.failed();
+        }
+        ok
+    }
+
+    /// O próximo pacote pronto; nunca espera.
+    pub fn receive(&mut self) -> Av2Out {
+        if self.ended {
+            return Av2Out::End;
+        }
+        match self.worker.messages.try_recv() {
+            Ok(Msg::Packet { data, pts, key }) => Av2Out::Packet { data, pts, key },
+            Err(TryRecvError::Empty) => Av2Out::Empty,
+            Ok(Msg::End) => {
+                self.ended = true;
+                Av2Out::End
+            }
+            Ok(Msg::Error(e)) => {
+                self.fail.get_or_insert(Fail::Other(e));
+                Av2Out::Failed
+            }
+            Ok(Msg::Header(_)) | Err(TryRecvError::Disconnected) => {
+                self.failed();
+                Av2Out::Failed
+            }
+        }
+    }
+
+    fn failed(&mut self) {
+        if self.fail.is_none() {
+            self.fail = Some(self.worker.why());
+        }
+    }
+
+    /// Por que parou, se parou.
+    pub fn fail(&self) -> Option<&Fail> {
+        self.fail.as_ref()
+    }
+}
+
+/// O que o codificador da DLL tem para entregar.
+pub enum RawOut<'a> {
+    Packet { data: &'a [u8], pts: i64, key: bool },
+    Empty,
+    End,
+    Failed,
+}
+
+/// O codificador da DLL, neste processo. Só no do codificador: sem memória, a DLL encerra o
+/// processo em que está.
+pub struct RawEnc {
+    a: &'static EncApi,
+    h: *mut c_void,
+}
+
+impl RawEnc {
+    /// O codificador deste processo está parado à espera de memória?
+    pub fn waiting_memory() -> bool {
+        enc_api().is_some_and(|a| unsafe { (a.nb_av2_enc_waiting)() } != 0)
+    }
+
     pub fn open(width: c_int, height: c_int, fps: c_int, crf: c_int, keyint: c_int) -> Result<Self, String> {
         let a = enc_api().ok_or_else(|| format!("{LIB_ENC} ausente"))?;
         let h = unsafe { (a.nb_av2_enc_open)(width, height, fps, crf, keyint) };
@@ -161,12 +280,17 @@ impl Av2Enc {
         }
     }
 
-    /// Entrega um quadro YUV420P (copiado). `None` = acabou.
-    pub fn send(&mut self, frame: Option<&AVFrame>, pts: i64) -> bool {
+    /// Entrega um quadro (copiado): os três planos seguidos, sem folga, e o tamanho de cada um.
+    /// `None` = acabou.
+    pub fn send(&mut self, frame: Option<(&[u8], [(usize, usize); 3])>, pts: i64) -> bool {
         let r = match frame {
-            Some(f) => {
-                let planes = [f.data[0] as *const u8, f.data[1] as *const u8, f.data[2] as *const u8];
-                unsafe { (self.a.nb_av2_enc_send)(self.h, planes.as_ptr(), f.linesize.as_ptr(), pts) }
+            Some((data, sizes)) => {
+                let (mut planes, mut strides, mut rest) = ([std::ptr::null(); 3], [0; 3], data);
+                for (k, (w, h)) in sizes.into_iter().enumerate() {
+                    let (plane, after) = rest.split_at(w * h);
+                    (planes[k], strides[k], rest) = (plane.as_ptr(), w as c_int, after);
+                }
+                unsafe { (self.a.nb_av2_enc_send)(self.h, planes.as_ptr(), strides.as_ptr(), pts) }
             }
             None => unsafe { (self.a.nb_av2_enc_send)(self.h, std::ptr::null(), std::ptr::null(), 0) },
         };
@@ -174,13 +298,13 @@ impl Av2Enc {
     }
 
     /// O próximo pacote pronto; nunca espera.
-    pub fn receive(&mut self) -> Av2Out<'_> {
+    pub fn receive(&mut self) -> RawOut<'_> {
         let (mut p, mut n, mut pts, mut key) = (std::ptr::null(), 0, 0i64, 0);
         match unsafe { (self.a.nb_av2_enc_receive)(self.h, &mut p, &mut n, &mut pts, &mut key) } {
-            1 if !p.is_null() => Av2Out::Packet { data: unsafe { std::slice::from_raw_parts(p, n.max(0) as usize) }, pts, key: key != 0 },
-            0 => Av2Out::Empty,
-            2 => Av2Out::End,
-            _ => Av2Out::Failed,
+            1 if !p.is_null() => RawOut::Packet { data: unsafe { std::slice::from_raw_parts(p, n.max(0) as usize) }, pts, key: key != 0 },
+            0 => RawOut::Empty,
+            2 => RawOut::End,
+            _ => RawOut::Failed,
         }
     }
 
@@ -189,7 +313,7 @@ impl Av2Enc {
     }
 }
 
-impl Drop for Av2Enc {
+impl Drop for RawEnc {
     fn drop(&mut self) {
         unsafe { (self.a.nb_av2_enc_close)(self.h) }
     }

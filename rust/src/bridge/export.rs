@@ -545,13 +545,33 @@ pub fn handle_export(req: ExportRequest) {
     let is_preview = preview.is_some();
     std::thread::spawn(move || {
         let t0 = Instant::now();
+        let was_waiting = Cell::new(false);
+        let told = Cell::new(false);
         let progress = |pct: f64| {
             if is_shutting_down() {
                 return;
             }
+            // A espera por memória (AV2) vai sempre para a tela, que troca o texto da barra; a
+            // explicação, só na primeira vez.
+            let waiting = crate::ffmpeg_export::waiting_memory();
+            let changed = was_waiting.replace(waiting) != waiting;
+            if waiting && !told.replace(true) {
+                mainthread::queue(|| {
+                    if !is_shutting_down() {
+                        crate::view::call(|v| {
+                            v.toast(
+                                &lang::tr("Faltou memória"),
+                                &lang::tr("A exportação está esperando e continua sozinha quando houver memória. Fechar outros programas ajuda."),
+                                true,
+                                10_000,
+                            )
+                        });
+                    }
+                });
+            }
             let now = t0.elapsed().as_millis() as u64 + 1;
             let last = LAST_PUSH_MS.load(Ordering::Relaxed);
-            if pct < 100.0 && last != 0 && now.saturating_sub(last) < EXPORT_PROGRESS_MS {
+            if !changed && pct < 100.0 && last != 0 && now.saturating_sub(last) < EXPORT_PROGRESS_MS {
                 return;
             }
             LAST_PUSH_MS.store(now, Ordering::Relaxed);
@@ -653,6 +673,10 @@ pub fn handle_export(req: ExportRequest) {
                 ExportResult::NoEncoder => {
                     push_export_done(false, false, "");
                     post_error(lang::tr("Não foi possível abrir o codificador escolhido. Tente H.264 — software (x264), que funciona em qualquer máquina."));
+                }
+                ExportResult::NoMemory => {
+                    push_export_done(false, false, "");
+                    post_error(lang::tr("Faltou memória para exportar em AV2. Feche outros programas, escolha uma resolução menor ou use outro codificador, como o AV1."));
                 }
                 ExportResult::Error => {
                     push_export_done(false, false, "");

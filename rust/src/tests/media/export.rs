@@ -383,7 +383,7 @@ fn encoders_de_hardware_quando_a_placa_deixa() {
                 assert_eq!(codec, enc.split('_').next().unwrap(), "{enc}");
             }
             // Placa de outro fabricante (ou sem o codec): recusa limpa.
-            ExportResult::NoEncoder | ExportResult::Error => eprintln!("{enc}: indisponivel nesta maquina"),
+            ExportResult::NoEncoder | ExportResult::NoMemory | ExportResult::Error => eprintln!("{enc}: indisponivel nesta maquina"),
             ExportResult::Canceled => panic!("{enc}: cancelada sem pedido"),
         }
     }

@@ -21,10 +21,11 @@
 //! o cancelamento é um inteiro lido a cada pacote — quem chama marca de outra thread.
 
 use std::ffi::{c_int, c_void};
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
 use crate::export_captions::{CaptionBurner, CaptionTurn};
 use crate::ffi::av2::{self, Av2Enc, Av2Out, VideoDec, AV2_ENCODER};
+use crate::ffi::av2_worker::Fail;
 use crate::ffi::ffmpeg::*;
 use crate::time_stretch::TimeStretch;
 use crate::types::{EncoderCaps, GpuVendor, RecordingLayout, RecordingRegion};
@@ -35,6 +36,8 @@ pub enum ExportResult {
     Ok,
     Canceled,
     NoEncoder,
+    /// Faltou memória para o codificador (o AV2 usa gigabytes).
+    NoMemory,
     Error,
 }
 
@@ -813,6 +816,14 @@ fn frame_size_of(ctx: *mut AVCodecContext) -> i64 {
 /// exportação; quem consome marshala para a main.
 pub type ProgressFn<'a> = &'a dyn Fn(f64);
 
+static WAITING_MEMORY: AtomicBool = AtomicBool::new(false);
+
+/// A exportação em curso está parada, com o encoder AV2 à espera de memória? O progresso é
+/// avisado quando isto muda.
+pub fn waiting_memory() -> bool {
+    WAITING_MEMORY.load(Ordering::Relaxed)
+}
+
 /// Exporta. `cancel` pode ser `None`; marcar `!= 0` de outra thread cancela (a
 /// única transição possível é 0 → 1).
 pub fn export_video(opts: &ExportOptions, progress: Option<ProgressFn>, cancel: Option<&AtomicI32>) -> ExportResult {
@@ -862,6 +873,7 @@ pub fn export_video(opts: &ExportOptions, progress: Option<ProgressFn>, cancel: 
         mix_ctx: None,
         enc_ctx: None,
         av2: None,
+        waiting_memory: Default::default(),
         dec_ctx: None,
         hw_dev: HwDevice(std::ptr::null_mut()),
         out: RawOutput::empty(),
@@ -917,8 +929,15 @@ pub fn export_video(opts: &ExportOptions, progress: Option<ProgressFn>, cancel: 
         probe_fmt: AV_PIX_FMT_NONE,
         hw_decoding: false,
     };
-    match ex.run() {
+    let r = ex.run();
+    if ex.waiting_memory.get() {
+        WAITING_MEMORY.store(false, Ordering::Relaxed);
+    }
+    match r {
         Ok(()) => ExportResult::Ok,
+        // Cancelada no meio da espera pelo encoder AV2.
+        Err(ExportResult::Error) if ex.av2.is_some() && ex.is_canceled() => ExportResult::Canceled,
+        Err(ExportResult::Error) if ex.av2.as_ref().and_then(Av2Enc::fail) == Some(&Fail::NoMemory) => ExportResult::NoMemory,
         Err(r) => r,
     }
 }
@@ -942,6 +961,8 @@ struct Export<'a> {
     enc_ctx: Option<CodecCtx>,
     /// O encoder AV2 (fora do libavcodec): com ele o `enc_ctx` fica vazio.
     av2: Option<Av2Enc>,
+    /// Ele estava à espera de memória no último passo ([`Export::av2_step`]).
+    waiting_memory: std::rc::Rc<std::cell::Cell<bool>>,
     dec_ctx: Option<VideoDec>,
     hw_dev: HwDevice,
     out: RawOutput,
@@ -1082,20 +1103,40 @@ impl<'a> Export<'a> {
         }
     }
 
+    /// Um passo da espera pelo encoder AV2: leva à tela quando ele para à espera de memória e
+    /// quando volta (o progresso está parado, então repete o último). `false` = cancelada.
+    fn av2_step(&self) -> impl FnMut(bool) -> bool + 'a {
+        let (progress, cancel, pct) = (self.progress, self.cancel, self.last_pct_step.max(0) as f64 / 2.0);
+        let was = self.waiting_memory.clone();
+        move |waiting| {
+            if was.replace(waiting) != waiting {
+                WAITING_MEMORY.store(waiting, Ordering::Relaxed);
+                log!("Export: AV2 {}.", if waiting { "parado, esperando memoria" } else { "de volta: a memoria veio" });
+                if let Some(p) = progress {
+                    p(pct);
+                }
+            }
+            !cancel.is_some_and(|f| f.load(Ordering::Relaxed) != 0)
+        }
+    }
+
     /// O `drain_encoder` do AV2. `finish`: não há mais quadros, espera até o último pacote
     /// (o encoder segura dezenas deles, o que leva segundos). `false` = falhou ou cancelou.
     fn drain_av2(&mut self, finish: bool) -> bool {
+        let mut step = self.av2_step();
         let Some(mut enc) = self.av2.take() else { return true };
         let ok = loop {
+            // Só anota a mudança; quem espera e cancela é o ramo do `Empty`.
+            let go_on = step(enc.waiting_memory());
             match enc.receive() {
                 Av2Out::Packet { data, pts, key } => {
-                    if !self.write_av2_packet(data, pts, key) {
+                    if !self.write_av2_packet(&data, pts, key) {
                         break false;
                     }
                 }
                 Av2Out::Empty if !finish => break true,
                 Av2Out::Empty => {
-                    if self.is_canceled() {
+                    if !go_on {
                         break false;
                     }
                     std::thread::sleep(std::time::Duration::from_millis(5));
@@ -1108,9 +1149,8 @@ impl<'a> Export<'a> {
             }
         };
         if !ok && !self.is_canceled() {
-            let e = enc.last_error();
-            if !e.is_empty() {
-                log!("Export: AV2: {e}");
+            if let Some(e) = enc.fail() {
+                log!("Export: AV2: {e}.");
             }
         }
         self.av2 = Some(enc);
@@ -1531,9 +1571,12 @@ impl<'a> Export<'a> {
         }
         self.last_enc_pts = pts;
         self.out_frame.pts = pts;
+        let mut step = self.av2_step();
         if let Some(enc) = &mut self.av2 {
-            if !enc.send(Some(&self.out_frame), pts) {
-                log!("Export: o encoder AV2 recusou um quadro ({}).", enc.last_error());
+            if !enc.send(Some(&self.out_frame), pts, &mut step) {
+                if let Some(e) = enc.fail() {
+                    log!("Export: o encoder AV2 parou: {e}.");
+                }
                 return false;
             }
             self.vid_frames_encoded += 1;
@@ -2079,7 +2122,12 @@ impl<'a> Export<'a> {
                         self.av2 = Some(e);
                         rc = 0;
                     }
-                    Err(e) => log!("Export: o encoder AV2 nao abriu ({out_w}x{out_h} @{out_fps}fps): {e}"),
+                    Err(e) => {
+                        log!("Export: o encoder AV2 nao abriu ({out_w}x{out_h} @{out_fps}fps): {e}.");
+                        if e == Fail::NoMemory {
+                            return Err(ExportResult::NoMemory);
+                        }
+                    }
                 }
             }
             while !is_av2 {
@@ -2616,8 +2664,9 @@ impl<'a> Export<'a> {
             let (stream, tb) = (self.out_vstream, self.enc_tb);
             self.drain_encoder(enc, stream, tb);
         }
+        let mut step = self.av2_step();
         if let Some(e) = &mut self.av2 {
-            if !e.send(None, 0) || !self.drain_av2(true) {
+            if !e.send(None, 0, &mut step) || !self.drain_av2(true) {
                 return Err(if self.is_canceled() { Canceled } else { Error });
             }
         }

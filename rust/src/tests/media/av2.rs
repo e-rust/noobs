@@ -10,6 +10,7 @@ use super::export::base;
 use super::need_dlls;
 use super::util::{near, of_kind, packets, png_size, probe};
 use crate::ffi::av2::{self, AV2_ENCODER};
+use crate::ffi::av2_worker::{self, tests as worker};
 use crate::ffi::ffmpeg::{AVMEDIA_TYPE_AUDIO, AVMEDIA_TYPE_VIDEO};
 use crate::ffmpeg_export::*;
 use crate::ffmpeg_ops::{extract_frame_jpeg, extract_frame_png};
@@ -116,6 +117,95 @@ fn reexporta_em_h264() {
     assert_eq!(export_video(&o2, None, None), ExportResult::Ok);
     assert_eq!(probe(&o2.dst_path).video_stream().unwrap().codec, "h264");
     assert_eq!(of_kind(&packets(&o2.dst_path), AVMEDIA_TYPE_VIDEO).len(), 30);
+}
+
+/// Não é um teste: é o processo do codificador dos outros ([`av2_worker`]), que o abrem.
+#[test]
+#[ignore]
+fn processo_do_codificador() {
+    if std::env::var(worker::SERVE).is_err() {
+        return;
+    }
+    assert!(super::dlls());
+    #[cfg(windows)]
+    if let Some(mb) = std::env::var(worker::LIMIT).ok().and_then(|v| v.parse::<usize>().ok()) {
+        worker::limit(mb << 20);
+    }
+    av2_worker::serve();
+}
+
+/// Sem memória para o codificador, a exportação diz isso e o NoOBS continua (a DLL escrevia no
+/// endereço 0 e derrubava o programa). Os tetos pegam a abertura e o meio da codificação.
+#[cfg(windows)]
+#[test]
+fn sem_memoria_so_a_exportacao_falha() {
+    need_av2!();
+    let _um = SEM_MEMORIA.lock().unwrap_or_else(|e| e.into_inner());
+    let o = opts("av2-sem-memoria.mkv", 3.0);
+    let mut failed = 0;
+    for mb in [100, 200, 300, 400, 500, 600] {
+        worker::LIMIT_MB.set(Some(mb));
+        let r = export_video(&o, None, None);
+        eprintln!("teto de {mb} MB: {r:?}");
+        assert!(matches!(r, ExportResult::NoMemory | ExportResult::Ok), "teto de {mb} MB: {r:?}");
+        failed += usize::from(r == ExportResult::NoMemory);
+    }
+    worker::LIMIT_MB.set(None);
+    assert!(failed > 0, "nenhum teto faltou memória");
+    assert_eq!(export_video(&o, None, None), ExportResult::Ok, "com memória, exporta de novo");
+}
+
+/// Só um por vez: `waiting_memory` é um só para o programa inteiro.
+#[cfg(windows)]
+static SEM_MEMORIA: Mutex<()> = Mutex::new(());
+
+/// A memória falta no meio e volta: a exportação avisa que espera, avisa que voltou e sai inteira.
+#[cfg(windows)]
+#[test]
+fn sem_memoria_no_meio_espera_e_continua() {
+    need_av2!();
+    let _um = SEM_MEMORIA.lock().unwrap_or_else(|e| e.into_inner());
+    let o = opts("av2-espera.mkv", 3.0);
+    let vistos = Mutex::new(Vec::new());
+    let cb = |_: f64| {
+        let mut v = vistos.lock().unwrap();
+        if v.last() != Some(&waiting_memory()) {
+            v.push(waiting_memory());
+        }
+    };
+    worker::SQUEEZE_MS.set(Some(3000));
+    let t = Instant::now();
+    let r = export_video(&o, Some(&cb), None);
+    worker::SQUEEZE_MS.set(None);
+    assert_eq!(r, ExportResult::Ok);
+    let v = vistos.into_inner().unwrap();
+    assert!(v.contains(&true) && v.last() == Some(&false), "{v:?}");
+    assert!(t.elapsed() >= Duration::from_secs(3), "não esperou: {:?}", t.elapsed());
+    assert_eq!(of_kind(&packets(&o.dst_path), AVMEDIA_TYPE_VIDEO).len(), 90);
+}
+
+/// Cancelar durante a espera por memória sai logo.
+#[cfg(windows)]
+#[test]
+fn cancela_esperando_memoria() {
+    need_av2!();
+    let _um = SEM_MEMORIA.lock().unwrap_or_else(|e| e.into_inner());
+    let o = opts("av2-espera-cancelada.mkv", 4.0);
+    let flag = AtomicI32::new(0);
+    let desde = Mutex::new(None);
+    let cb = |_: f64| {
+        if waiting_memory() {
+            desde.lock().unwrap().get_or_insert(Instant::now());
+            flag.store(1, Ordering::Relaxed);
+        }
+    };
+    worker::SQUEEZE_MS.set(Some(60_000));
+    let r = export_video(&o, Some(&cb), Some(&flag));
+    worker::SQUEEZE_MS.set(None);
+    assert_eq!(r, ExportResult::Canceled);
+    let t = desde.into_inner().unwrap().expect("não faltou memória").elapsed();
+    assert!(t < Duration::from_secs(3), "demorou {t:?} para cancelar");
+    assert!(!waiting_memory(), "o aviso ficou ligado");
 }
 
 /// Cancelar com quadros presos no encoder sai logo, sem travar ao fechá-lo.

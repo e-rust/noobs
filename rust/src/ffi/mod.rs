@@ -4,6 +4,7 @@
 //! arquivo") mesmo sem elas ao lado.
 
 pub mod av2;
+pub mod av2_worker;
 pub mod ffmpeg;
 
 /// Declara uma tabela de funções de uma DLL e o `load` que resolve todas.

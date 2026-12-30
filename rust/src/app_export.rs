@@ -2380,13 +2380,26 @@ pub(crate) fn prevsec_changed(i: usize) {
     with(|st| st.prevsec = i.min(2));
 }
 
+/// O texto do progresso, que diz também quando o AV2 parou à espera de memória.
+fn progress_label(preview: bool, pct: f64) -> String {
+    let pct = (pct.round() as i32).to_string();
+    let vars = [("pct", pct.as_str())];
+    if crate::ffmpeg_export::waiting_memory() {
+        tw("Esperando memória… {{pct}}%", &vars)
+    } else if preview {
+        tw("Gerando prévia… {{pct}}%", &vars)
+    } else {
+        tw("Exportando… {{pct}}%", &vars)
+    }
+}
+
 fn render_actions(ui: &mut Ui) {
     let (running, canceling, previewing, ppct, pct, loaded) = with(|st| (st.running, st.canceling, st.previewing, st.preview_pct, st.pct, st.loaded));
     let Some(f) = frm(ui) else { return };
     put_btn(ui, f.btnExRun, &lang::tr(if running { "Cancelar" } else { "Exportar" }));
     f.btnExRun.set_style(ui, if running { g::ButtonStyle::Ex } else { g::ButtonStyle::ExPrimary });
     f.btnExRun.set_enabled(ui, loaded && !canceling && (running || !previewing));
-    put_btn(ui, f.btnExPreview, &if previewing { tw("Gerando prévia… {{pct}}%", &[("pct", &(ppct.round() as i32).to_string())]) } else { lang::tr("Gerar prévia") });
+    put_btn(ui, f.btnExPreview, &if previewing { progress_label(true, ppct) } else { lang::tr("Gerar prévia") });
     f.btnExPreview.set_enabled(ui, loaded && !running);
     f.cmbExPrevSec.set_enabled(ui, !previewing);
     f.lyExProgress.set_visible(ui, running);
@@ -2398,7 +2411,7 @@ fn render_actions(ui: &mut Ui) {
         } else if canceling {
             lang::tr("Cancelando…")
         } else {
-            tw("Exportando… {{pct}}%", &[("pct", &(pct.round() as i32).to_string())])
+            progress_label(false, pct)
         },
     );
 }
@@ -2605,7 +2618,7 @@ pub fn card_progress(id: &str) -> Option<(f32, String)> {
     if rec.is_empty() || !rec.eq_ignore_ascii_case(id) {
         return None;
     }
-    let label = if canceling { lang::tr("Cancelando…") } else { tw("Exportando… {{pct}}%", &[("pct", &(pct.round() as i32).to_string())]) };
+    let label = if canceling { lang::tr("Cancelando…") } else { progress_label(false, pct) };
     Some(((pct / 100.0) as f32, label))
 }
 
@@ -2621,7 +2634,7 @@ fn sync_card() {
         crate::app_library::set_export_progress(&last, None, "");
     }
     if !rec.is_empty() {
-        let label = if canceling { lang::tr("Cancelando…") } else { tw("Exportando… {{pct}}%", &[("pct", &(pct.round() as i32).to_string())]) };
+        let label = if canceling { lang::tr("Cancelando…") } else { progress_label(false, pct) };
         crate::app_library::set_export_progress(&rec, Some(pct), &label);
     }
     crate::app_library::sync_export_button();

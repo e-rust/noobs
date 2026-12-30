@@ -18,7 +18,16 @@
 #include <string.h>
 
 #ifdef NB_ENC
+#define NB_ALLOC_IMPL
+#include "nb_alloc.h"
 #include "svt_av2_enc.h"
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <errno.h>
+#include <time.h>
+#include <unistd.h>
+#endif
 #else
 #include "avm/avm_decoder.h"
 #include "avm/avmdx.h"
@@ -30,7 +39,8 @@
 #define NB_API __attribute__((visibility("default")))
 #endif
 
-#define NB_AV2_API 1
+/* 2: a DLL que codifica encerra o PROCESSO sem memoria; so pode rodar no processo do codificador. */
+#define NB_AV2_API 2
 
 /* OBU de delimitador temporal: tamanho 1, tipo 2. */
 static const uint8_t TEMPORAL_DELIMITER[2] = {0x01, 0x08};
@@ -40,6 +50,135 @@ NB_API int nb_av2_api(void) { return NB_AV2_API; }
 #ifdef NB_ENC
 
 NB_API const char* nb_av2_version(void) { return svt_av2_get_version(); }
+
+/* ---- memoria (ver nb_alloc.h) ---- */
+
+/* Quanto espera a memoria voltar: abrindo, pouco (nao ha trabalho a perder, e ela pode nunca
+ * bastar); no meio de uma exportacao, o quanto for (quem exporta avisa e deixa cancelar).
+ * NB_AV2_ALLOC_WAIT_MS troca as duas (testes). */
+#define WAIT_OPEN_MS 10000
+#define WAIT_FOREVER (-1)
+#define WAIT_STEP_MS 50
+static volatile int g_wait_ms = WAIT_OPEN_MS;
+
+/* Quantas threads esperam memoria agora. */
+#ifdef _WIN32
+static volatile LONG g_waiting = 0;
+#define WAITING_ADD(n) InterlockedExchangeAdd(&g_waiting, n)
+#else
+static volatile int g_waiting = 0;
+#define WAITING_ADD(n) __sync_fetch_and_add(&g_waiting, n)
+#endif
+
+/* 1 = o codificador esta parado esperando memoria. */
+NB_API int nb_av2_enc_waiting(void) { return WAITING_ADD(0) > 0; }
+
+static void set_wait(int ms) {
+    const char* v = getenv("NB_AV2_ALLOC_WAIT_MS");
+    g_wait_ms     = v ? atoi(v) : ms;
+}
+
+/* Espera um passo; estourado o tempo, encerra o processo (nao volta). */
+static void wait_memory(int* waited) {
+    if (!*waited) {
+        WAITING_ADD(1);
+    }
+    if (g_wait_ms != WAIT_FOREVER && *waited >= g_wait_ms) {
+#ifdef _WIN32
+        /* Nao o exit: as outras threads estao no meio de alocacoes e ele poderia travar. */
+        TerminateProcess(GetCurrentProcess(), NB_EXIT_NO_MEMORY);
+#else
+        _exit(NB_EXIT_NO_MEMORY);
+#endif
+    }
+#ifdef _WIN32
+    Sleep(WAIT_STEP_MS);
+#else
+    struct timespec t = {0, WAIT_STEP_MS * 1000000L};
+    nanosleep(&t, NULL);
+#endif
+    /* Esperando sem limite, o contador para num teto: so importa que nao seja mais zero. */
+    if (*waited < 1000000) {
+        *waited += WAIT_STEP_MS;
+    }
+}
+
+/* A memoria veio. */
+static void wait_over(int waited) {
+    if (waited) {
+        WAITING_ADD(-1);
+    }
+}
+
+void* nb_malloc(size_t size) {
+    void* p;
+    int   waited = 0;
+    while (!(p = malloc(size)) && size) {
+        wait_memory(&waited);
+    }
+    wait_over(waited);
+    return p;
+}
+
+void* nb_calloc(size_t count, size_t size) {
+    void* p;
+    int   waited = 0;
+    while (!(p = calloc(count, size)) && count && size) {
+        wait_memory(&waited);
+    }
+    wait_over(waited);
+    return p;
+}
+
+void* nb_realloc(void* old, size_t size) {
+    void* p;
+    int   waited = 0;
+    while (!(p = realloc(old, size)) && size) {
+        wait_memory(&waited);
+    }
+    wait_over(waited);
+    return p;
+}
+
+#ifdef _WIN32
+void* nb_aligned_malloc(size_t size, size_t align) {
+    void* p;
+    int   waited = 0;
+    while (!(p = _aligned_malloc(size, align)) && size) {
+        wait_memory(&waited);
+    }
+    wait_over(waited);
+    return p;
+}
+
+/* As threads do SVT-AV2 nascem com a pilha inteira reservada: ela tambem cresce pedindo memoria, e
+ * sem memoria o processo caia com estouro de pilha (0xC00000FD). */
+#define THREAD_STACK (1 << 20)
+
+HANDLE WINAPI nb_create_thread(LPSECURITY_ATTRIBUTES sec, SIZE_T stack, LPTHREAD_START_ROUTINE fn, LPVOID ctx, DWORD flags,
+                               LPDWORD id) {
+    HANDLE t;
+    int    waited = 0;
+    while (!(t = CreateThread(sec, stack > THREAD_STACK ? stack : THREAD_STACK, fn, ctx, flags, id))) {
+        DWORD e = GetLastError();
+        if (e != ERROR_NOT_ENOUGH_MEMORY && e != ERROR_COMMITMENT_LIMIT && e != ERROR_NO_SYSTEM_RESOURCES) {
+            break;
+        }
+        wait_memory(&waited);
+    }
+    wait_over(waited);
+    return t;
+}
+#else
+int nb_posix_memalign(void** out, size_t align, size_t size) {
+    int r, waited = 0;
+    while ((r = posix_memalign(out, align, size)) == ENOMEM) {
+        wait_memory(&waited);
+    }
+    wait_over(waited);
+    return r;
+}
+#endif
 
 /* ---- mensagens do SVT-AV2 (iriam para o stderr) ---- */
 static char g_last_error[512];
@@ -92,6 +231,7 @@ NB_API void nb_av2_enc_close(void* h) {
 /* `crf`: 0 (melhor) a 255. `keyint`: quadros entre os quadros-chave. NULL = nao abriu. */
 NB_API void* nb_av2_enc_open(int width, int height, int fps, int crf, int keyint) {
     g_last_error[0] = 0;
+    set_wait(WAIT_OPEN_MS);
     svt_av2_set_log_callback(on_log, NULL);
     Enc* e = (Enc*)calloc(1, sizeof(Enc));
     if (!e) {
@@ -132,6 +272,7 @@ NB_API void* nb_av2_enc_open(int width, int height, int fps, int crf, int keyint
         nb_av2_enc_close(e);
         return NULL;
     }
+    set_wait(WAIT_FOREVER);
     return e;
 }
 
