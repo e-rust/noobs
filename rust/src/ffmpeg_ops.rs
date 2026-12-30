@@ -13,6 +13,7 @@
 
 use std::ffi::c_void;
 
+use crate::ffi::av2;
 use crate::ffi::ffmpeg::*;
 use crate::log;
 
@@ -93,8 +94,11 @@ impl OutputFile {
                 if (a.codec.avcodec_parameters_copy)((*dst_stream).codecpar, src_stream.codecpar) < 0 {
                     return None;
                 }
-                // codec_tag = 0 deixa o muxer escolher conforme o container.
-                (*(*dst_stream).codecpar).codec_tag = 0;
+                // codec_tag = 0 deixa o muxer escolher conforme o container. No AV2 a tag é
+                // a única marca do codec.
+                if !av2::is_av2(&*(*dst_stream).codecpar) {
+                    (*(*dst_stream).codecpar).codec_tag = 0;
+                }
                 // A taxa de quadros NÃO está no codecpar: sem copiar, o MKV sai sem
                 // DefaultDuration e quem lê depois vê avg_frame_rate 0/0 — a união
                 // de duas gravações de 60 fps virava "fps desconhecido".
@@ -363,7 +367,7 @@ pub fn extract_audio_tracks(src: &str, outputs: &[String], audio_start_index: us
 
 fn stream_params_compatible(r: &AVStream, s: &AVStream) -> bool {
     let (Some(rp), Some(sp)) = (unsafe { r.codecpar.as_ref() }, unsafe { s.codecpar.as_ref() }) else { return false };
-    if rp.codec_type != sp.codec_type || rp.codec_id != sp.codec_id {
+    if rp.codec_type != sp.codec_type || rp.codec_id != sp.codec_id || av2::is_av2(rp) != av2::is_av2(sp) {
         return false;
     }
     match rp.codec_type {
@@ -683,7 +687,7 @@ fn extract_frame_jpeg_inner(src: &str, dst_jpeg: &str, timestamp_sec: i32, targe
     let vstream = input.stream(v_idx).ok_or("sem stream")?;
     let par = unsafe { vstream.codecpar.as_ref() }.ok_or("sem codecpar")?;
 
-    let dec = CodecCtx::open_decoder_for(par, false)
+    let dec = av2::VideoDec::open(par, false)
         .ok_or_else(|| format!("decoder nao abriu para codec_id={}.", par.codec_id))?;
 
     let (src_w, src_h) = (par.width, par.height);
@@ -712,10 +716,7 @@ fn extract_frame_jpeg_inner(src: &str, dst_jpeg: &str, timestamp_sec: i32, targe
         if unsafe { (a.format.av_read_frame)(input.ptr(), pkt.ptr()) } < 0 {
             break;
         }
-        if pkt.stream_index == v_idx as i32
-            && unsafe { (a.codec.avcodec_send_packet)(dec.ptr(), pkt.ptr()) } == 0
-            && unsafe { (a.codec.avcodec_receive_frame)(dec.ptr(), frame.ptr()) } == 0
-        {
+        if pkt.stream_index == v_idx as i32 && dec.send(pkt.ptr()) == 0 && dec.receive(frame.ptr()) == 0 {
             got = true;
         }
         pkt.unref();
@@ -777,7 +778,7 @@ fn extract_frame_png_inner(src: &str, dst_png: &str, sec: f64) -> Result<(), Str
     }
     // Aqui SIM vale threading (ao contrário da miniatura): são
     // dezenas de quadros até o instante pedido.
-    let dec = CodecCtx::open_decoder_for(par, true).ok_or("decoder nao abriu")?;
+    let dec = av2::VideoDec::open(par, true).ok_or("decoder nao abriu")?;
 
     let mut pkt = Packet::alloc().ok_or("sem memoria")?;
     let mut frame = Frame::alloc().ok_or("sem memoria")?;
@@ -787,7 +788,7 @@ fn extract_frame_png_inner(src: &str, dst_png: &str, sec: f64) -> Result<(), Str
     // "último visto" (vale se o arquivo acabar antes).
     let pump = |frame: &mut Frame, grab: &mut Grab| {
         while !grab.got {
-            if unsafe { (a.codec.avcodec_receive_frame)(dec.ptr(), frame.ptr()) } != 0 {
+            if dec.receive(frame.ptr()) != 0 {
                 break;
             }
             let mut ts = frame.pts;
@@ -807,11 +808,11 @@ fn extract_frame_png_inner(src: &str, dst_png: &str, sec: f64) -> Result<(), Str
     while !grab.got {
         if unsafe { (a.format.av_read_frame)(input.ptr(), pkt.ptr()) } < 0 {
             // Drena o que o decoder segura.
-            unsafe { (a.codec.avcodec_send_packet)(dec.ptr(), std::ptr::null()) };
+            dec.send(std::ptr::null());
             pump(&mut frame, &mut grab);
             break;
         }
-        if pkt.stream_index == v_idx as i32 && unsafe { (a.codec.avcodec_send_packet)(dec.ptr(), pkt.ptr()) } == 0 {
+        if pkt.stream_index == v_idx as i32 && dec.send(pkt.ptr()) == 0 {
             pump(&mut frame, &mut grab);
         }
         pkt.unref();

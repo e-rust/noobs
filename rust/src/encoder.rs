@@ -84,7 +84,9 @@ pub fn capture_quality_level() -> i32 {
 /// (`*_amf`, `*_nvenc`, `*_mf`) é da placa.
 pub fn describe_encoder_id(id: &str) -> (&'static str, bool) {
     let id = id.to_lowercase();
-    let family = if id.contains("av1") {
+    let family = if id.contains("av2") {
+        "AV2"
+    } else if id.contains("av1") {
         "AV1"
     } else if id.contains("hevc") || id.contains("h265") {
         "HEVC"
@@ -122,6 +124,7 @@ mod tests {
         assert_eq!(describe_encoder_id("hevc_nvenc"), ("HEVC", true));
         assert_eq!(describe_encoder_id("libx264"), ("H.264", false));
         assert_eq!(describe_encoder_id("libsvtav1"), ("AV1", false));
+        assert_eq!(describe_encoder_id(crate::ffi::av2::AV2_ENCODER), ("AV2", false));
     }
 
     #[test]

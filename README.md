@@ -134,6 +134,9 @@ O `runtime\` precisa das DLLs do FFmpeg (`avcodec-61`, `avformat-61`,
 `avutil-59`, `swscale-8`, `swresample-5`, `libx264-164`, `zlib`, `srt`,
 `librist`). O instalador leva o exe e as DLLs do `runtime\`.
 
+A exportação em AV2 (experimental) usa mais duas, opcionais: `noobs-av2-enc` e
+`noobs-av2-dec`. Como compilar: `rust\av2\LEIAME.md`.
+
 ---
 
 ## Terceiros
@@ -143,3 +146,5 @@ Este software utiliza os seguintes componentes open-source:
 - **Aylis** — MIT ou Apache 2.0 — https://github.com/e-rust/aylis (a
   interface: janelas, telas, controles e o renderizador Direct2D)
 - **FFmpeg** — LGPL v2.1+ / GPL v2+ — https://ffmpeg.org
+- **SVT-AV2** e **AVM** — BSD 3-Clause Clear, © Alliance for Open Media —
+  https://github.com/AOMediaCodec (o AV2 experimental)

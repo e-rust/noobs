@@ -990,6 +990,11 @@ fn fmt_speed(v: f64) -> String {
     if lang::current_language().starts_with("en") { s } else { s.replace('.', ",") }
 }
 
+/// AV2 (experimental) escolhido: só existe em MKV.
+fn is_av2(st: &State) -> bool {
+    st.enc_id == "av2-sw"
+}
+
 fn max_fps(st: &State) -> i32 {
     let src = st.src_fps.round() as i32;
     if src <= 0 {
@@ -997,7 +1002,7 @@ fn max_fps(st: &State) -> i32 {
     }
     let s = speed(st);
     let mut max = if s > 1.0 { (src as f64 * s + 1e-6).floor() as i32 } else { src };
-    let cap = if st.enc_id == "av1-sw" { FPS_MAX_SVT } else { FPS_MAX };
+    let cap = if st.enc_id == "av1-sw" || is_av2(st) { FPS_MAX_SVT } else { FPS_MAX };
     if s > 1.0 {
         max = max.min(cap);
     }
@@ -1033,6 +1038,7 @@ fn enc_label(id: &str) -> String {
         "av1-hw" => lang::tr("AV1 — hardware"),
         "av1-sw" => lang::tr("AV1 — software (SVT-AV1, CPU)"),
         "hevc-hw" => lang::tr("HEVC / H.265 — hardware"),
+        "av2-sw" => lang::tr("AV2 — experimental (SVT-AV2, CPU)"),
         _ => id.to_owned(),
     }
 }
@@ -2150,6 +2156,7 @@ pub(crate) fn enc_changed(ui: &mut Ui, i: usize) {
     render_encoders(ui);
     render_fps(ui);
     render_quality(ui);
+    render_container(ui);
 }
 
 fn render_encoders(ui: &mut Ui) {
@@ -2335,10 +2342,11 @@ fn render_captions(ui: &mut Ui) {
 }
 
 fn render_container(ui: &mut Ui) {
-    let c = with(|st| st.container.clone());
+    // No AV2 a escolha do usuário fica guardada e volta quando ele troca de codificador.
+    let c = with(|st| if is_av2(st) && st.container != "mp3" { "av2".to_owned() } else { st.container.clone() });
     let Some(f) = frm(ui) else { return };
-    if c == "mp3" {
-        set_items(ui, f.cmbExCont, &["MP3".to_owned()], 0);
+    if c == "mp3" || c == "av2" {
+        set_items(ui, f.cmbExCont, &[if c == "mp3" { "MP3" } else { "MKV" }.to_owned()], 0);
         f.cmbExCont.set_enabled(ui, false);
     } else {
         set_items(ui, f.cmbExCont, &["MP4".to_owned(), "MKV".to_owned()], if c == "mkv" { 1 } else { 0 });
@@ -2348,6 +2356,7 @@ fn render_container(ui: &mut Ui) {
         ui,
         lang::tr(match c.as_str() {
             "mkv" => "MKV é o formato nativo do app e aguenta HEVC/AV1 sem problema, mas nem todo player ou site aceita. Salvo na pasta de gravações.",
+            "av2" => "AV2 é experimental: a exportação é muito lenta (minutos de vídeo podem levar horas) e, por enquanto, o arquivo só abre no NoOBS. Sai sempre em MKV, salvo na pasta de gravações.",
             "mp3" => "Só áudio sai em MP3, que abre em qualquer aparelho. MP3 guarda uma faixa só: com o áudio original vai a mistura de todas, e faixas escolhidas uma a uma são juntadas. A qualidade é a da aba Áudio das Configurações.",
             _ => "MP4 abre em qualquer player, site ou celular. Salvo na pasta de gravações.",
         }),
@@ -2431,7 +2440,7 @@ fn build_request(name: &str) -> Option<ExportRequest> {
             original_audio: orig,
             burn_captions: !st.no_video && st.burn && st.turns.as_ref().is_some_and(|t| !t.is_empty()),
             keep_transcript: audio_is_complete(st),
-            container: st.container.clone(),
+            container: if is_av2(st) && st.container != "mp3" { "mkv".into() } else { st.container.clone() },
             name: name.to_owned(),
         })
     });
@@ -2885,6 +2894,30 @@ mod tests {
         // A página tem a altura do conteúdo mais o respiro do fim.
         let h = ui.control(f.lyExport.id).unwrap().height();
         assert!(h > 900.0, "{h}");
+        with(|st| *st = State { crop_zoom: 1.0, zoom: 1.0, scale: 1.0, ..Default::default() });
+    }
+
+    /// O AV2 prende o formato em MKV e avisa que é experimental; ao trocar de codificador, volta
+    /// o formato que o usuário tinha escolhido.
+    #[test]
+    fn av2_locks_the_container_and_warns() {
+        let mut h = app().headless();
+        let f = screen(&mut h.ui);
+        sample_state();
+        with(|st| {
+            st.container = "mp4".into();
+            st.encoders = ["h264-sw", "av2-sw"].map(|id| crate::view::ExportEncoderInfo { id: id.into(), ..Default::default() }).into();
+            st.enc_id = "h264-sw".into();
+        });
+        build(&mut h.ui);
+        render_all(&mut h.ui);
+        assert!(f.cmbExCont.enabled(&h.ui));
+        enc_changed(&mut h.ui, 1);
+        assert!(!f.cmbExCont.enabled(&h.ui) && f.lblExContHint.text(&h.ui).contains("experimental"));
+        assert_eq!(build_request("x").map(|r| r.container).as_deref(), Some("mkv"));
+        enc_changed(&mut h.ui, 0);
+        assert!(f.cmbExCont.enabled(&h.ui));
+        assert_eq!(build_request("x").map(|r| r.container).as_deref(), Some("mp4"));
         with(|st| *st = State { crop_zoom: 1.0, zoom: 1.0, scale: 1.0, ..Default::default() });
     }
 

@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use super::FrameBuffer;
 
 use super::{gpu::GpuConv, layout, Info, Layout, Out, Shared, VCmd, ViewSpec, TRICK_MIN_RATE};
+use crate::ffi::av2::VideoDec;
 use crate::ffi::ffmpeg::*;
 use crate::log;
 
@@ -29,7 +30,7 @@ struct Dec {
     input: Input,
     v_idx: i32,
     tb: AVRational,
-    dec: Option<CodecCtx>,
+    dec: Option<VideoDec>,
     hw_dev: *mut c_void,
     pkt: Packet,
     frame: Frame,
@@ -112,7 +113,7 @@ impl Dec {
             // início, senão só encontra o fim e não entrega nada.
             d.input.rewind();
             let par = unsafe { d.input.stream(v_idx as u32).and_then(|s| s.codecpar.as_ref()) }.ok_or("codecpar")?;
-            d.dec = Some(CodecCtx::open_decoder_for(par, true).ok_or("nenhum decoder abriu")?);
+            d.dec = Some(VideoDec::open(par, true).ok_or("nenhum decoder abriu")?);
             if d.probe() == AV_PIX_FMT_NONE {
                 return Err("o decoder nao entregou quadro".into());
             }
@@ -121,8 +122,10 @@ impl Dec {
         Ok(d)
     }
 
-    fn dec_ptr(&self) -> *mut AVCodecContext {
-        self.dec.as_ref().map_or(std::ptr::null_mut(), CodecCtx::ptr)
+    fn flush_decoder(&self) {
+        if let Some(d) = &self.dec {
+            d.flush();
+        }
     }
 
     fn open_hw_decoder(&mut self) -> bool {
@@ -155,7 +158,7 @@ impl Dec {
         if ctx.open(d) < 0 {
             return false;
         }
-        self.dec = Some(ctx);
+        self.dec = Some(VideoDec::Ffmpeg(ctx));
         true
     }
 
@@ -167,7 +170,7 @@ impl Dec {
             fmt = self.frame.format;
             self.frame.unref();
         }
-        unsafe { (self.a.codec.avcodec_flush_buffers)(self.dec_ptr()) };
+        self.flush_decoder();
         self.eof_sent = false;
         fmt
     }
@@ -175,9 +178,9 @@ impl Dec {
     /// Próximo quadro decodificado em `self.frame`. `false` = fim (ou erro).
     fn next_frame(&mut self) -> bool {
         let a = self.a;
-        let dec = self.dec_ptr();
+        let Some(dec) = &self.dec else { return false };
         loop {
-            let r = unsafe { (a.codec.avcodec_receive_frame)(dec, self.frame.ptr()) };
+            let r = dec.receive(self.frame.ptr());
             if r == 0 {
                 return true;
             }
@@ -185,12 +188,12 @@ impl Dec {
                 return false;
             }
             if unsafe { (a.format.av_read_frame)(self.input.ptr(), self.pkt.ptr()) } < 0 {
-                unsafe { (a.codec.avcodec_send_packet)(dec, std::ptr::null()) };
+                dec.send(std::ptr::null());
                 self.eof_sent = true;
                 continue;
             }
             if self.pkt.stream_index == self.v_idx {
-                unsafe { (a.codec.avcodec_send_packet)(dec, self.pkt.ptr()) };
+                dec.send(self.pkt.ptr());
             }
             self.pkt.unref();
         }
@@ -218,8 +221,8 @@ impl Dec {
         let ts = us_to_ts((t * 1e6) as i64, self.tb);
         unsafe {
             (a.format.av_seek_frame)(self.input.ptr(), self.v_idx, ts, AVSEEK_FLAG_BACKWARD);
-            (a.codec.avcodec_flush_buffers)(self.dec_ptr());
         }
+        self.flush_decoder();
         self.eof_sent = false;
         let half = 0.5 / self.fps;
         let mut got = false;

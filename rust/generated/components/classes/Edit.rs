@@ -217,6 +217,12 @@ impl Edit {
     pub fn set_keyboard_suggestions(self, ui: &mut Ui, value: bool) {
         handles::write(ui, self.id, "keyboard_suggestions", value)
     }
+    pub fn keyboard_image_types(self, ui: &Ui) -> Vec<String> {
+        handles::read_list(ui, self.id, "keyboard_image_types")
+    }
+    pub fn set_keyboard_image_types(self, ui: &mut Ui, value: &[impl AsRef<str>]) {
+        handles::write(ui, self.id, "keyboard_image_types", handles::list_value(value))
+    }
     pub fn text_menu(self, ui: &Ui) -> bool {
         handles::read(ui, self.id, "text_menu").and_then(|v| v.to_bool().ok()).unwrap_or_default()
     }
@@ -258,6 +264,12 @@ impl Edit {
     }
     pub fn set_on_caret_move(self, ui: &mut Ui, value: impl Into<String>) {
         handles::write(ui, self.id, "on_caret_move", Into::<String>::into(value))
+    }
+    pub fn on_keyboard_image(self, ui: &Ui) -> String {
+        handles::text(ui, handles::read(ui, self.id, "on_keyboard_image"))
+    }
+    pub fn set_on_keyboard_image(self, ui: &mut Ui, value: impl Into<String>) {
+        handles::write(ui, self.id, "on_keyboard_image", Into::<String>::into(value))
     }
     pub fn sel_start(self, ui: &Ui) -> i64 {
         handles::read(ui, self.id, "sel_start").and_then(|v| v.to_i64().ok()).unwrap_or_default()

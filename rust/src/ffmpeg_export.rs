@@ -24,6 +24,7 @@ use std::ffi::{c_int, c_void};
 use std::sync::atomic::{AtomicI32, Ordering};
 
 use crate::export_captions::{CaptionBurner, CaptionTurn};
+use crate::ffi::av2::{self, Av2Enc, Av2Out, VideoDec, AV2_ENCODER};
 use crate::ffi::ffmpeg::*;
 use crate::time_stretch::TimeStretch;
 use crate::types::{EncoderCaps, GpuVendor, RecordingLayout, RecordingRegion};
@@ -96,7 +97,7 @@ pub struct ExportOptions {
 /// Um encoder oferecido no dropdown da UI.
 #[derive(Debug, Clone)]
 pub struct ExportEncoder {
-    /// `h264-hw` | `h264-sw` | `av1-hw` | `av1-sw` | `hevc-hw`
+    /// `h264-hw` | `h264-sw` | `av1-hw` | `av1-sw` | `hevc-hw` | `av2-sw`
     pub id: String,
     /// `h264_amf`, `libx264`…
     pub libav_name: String,
@@ -111,9 +112,15 @@ pub const EXPORT_CRF_DEFAULT: i32 = 23;
 /// Velocidade máxima da exportação acelerada.
 pub const EXPORT_SPEED_MAX: f64 = 512.0;
 /// Teto da taxa de quadros: o MKV guarda o tempo em MILISSEGUNDOS (acima de 1000
-/// fps dois quadros cairiam no mesmo instante). O SVT-AV1 para em 240.
+/// fps dois quadros cairiam no mesmo instante). O SVT-AV1 e o SVT-AV2 param em 240.
 pub const EXPORT_FPS_MAX: i32 = 1000;
 pub const EXPORT_FPS_MAX_SVT: i32 = 240;
+
+/// O teto da taxa de quadros do encoder (nome do libavcodec).
+pub fn export_fps_cap(encoder: &str) -> i32 {
+    let e = encoder.to_lowercase();
+    if e == "libsvtav1" || e == AV2_ENCODER { EXPORT_FPS_MAX_SVT } else { EXPORT_FPS_MAX }
+}
 
 /// Bitrate da faixa mixada: 192k estéreo cobre voz + áudio de sistema com folga.
 const MIX_BITRATE: i32 = 192_000;
@@ -131,6 +138,9 @@ const CRF_ANCHOR: [i32; 16] = [0, 4, 8, 12, 15, 17, 19, 21, 23, 26, 28, 31, 34, 
 /// disso não existe qualidade menor para pedir (medido: prévia de 10 s 1080p
 /// com o mesmo 1015 KB no CRF 34 e no 45). A tela avisa (`SVT_FLOOR_CRF`).
 const Q_EXP_SVTAV1: [i32; 16] = [1, 5, 17, 29, 37, 42, 46, 51, 55, 60, 61, 63, 63, 63, 63, 63];
+/// SVT-AV2 (crf 1..255): a média de um texto rolando e de um vídeo de rua, a 720p. Satura
+/// em 255 a partir do CRF 44.
+const Q_EXP_SVTAV2: [i32; 16] = [1, 88, 101, 115, 128, 138, 148, 158, 166, 180, 189, 203, 217, 238, 255, 255];
 /// AMF AV1 (qp 0..255 pelo libavcodec).
 const Q_EXP_AV1AMF: [i32; 16] = [0, 0, 12, 30, 46, 57, 73, 93, 109, 131, 145, 165, 186, 212, 244, 255];
 /// AMF H.264 e HEVC (qp 0..51). O HEVC pede qp maior para o mesmo PSNR.
@@ -209,6 +219,10 @@ pub fn list_export_encoders(caps: &EncoderCaps) -> Vec<ExportEncoder> {
     add("av1-sw", "libsvtav1".into(), false);
     if caps.hevc_hw {
         add("hevc-hw", hw_encoder_name("hevc", caps.vendor), true);
+    }
+    // AV2 (experimental): só com a DLL dele ao lado do executável.
+    if av2::available() {
+        out.push(ExportEncoder { id: "av2-sw".into(), libav_name: AV2_ENCODER.into(), hardware: false });
     }
     out
 }
@@ -847,6 +861,7 @@ pub fn export_video(opts: &ExportOptions, progress: Option<ProgressFn>, cancel: 
         tracks: Vec::new(),
         mix_ctx: None,
         enc_ctx: None,
+        av2: None,
         dec_ctx: None,
         hw_dev: HwDevice(std::ptr::null_mut()),
         out: RawOutput::empty(),
@@ -925,7 +940,9 @@ struct Export<'a> {
     tracks: Vec<AudioTrack>,
     mix_ctx: Option<CodecCtx>,
     enc_ctx: Option<CodecCtx>,
-    dec_ctx: Option<CodecCtx>,
+    /// O encoder AV2 (fora do libavcodec): com ele o `enc_ctx` fica vazio.
+    av2: Option<Av2Enc>,
+    dec_ctx: Option<VideoDec>,
     hw_dev: HwDevice,
     out: RawOutput,
     src: Input,
@@ -1006,11 +1023,16 @@ impl<'a> Export<'a> {
     /// `asec` = posição dentro do trecho corrente, no tempo do ORIGINAL. O que conta
     /// para o progresso é o tempo de SAÍDA já produzido.
     fn report_progress(&mut self, asec: f64) {
+        self.report_output_progress(self.out_offset_sec + (asec - self.seg_start_sec) / self.speed);
+    }
+
+    /// `out_sec` = quanto da SAÍDA já foi produzido.
+    fn report_output_progress(&mut self, out_sec: f64) {
         let Some(progress) = self.progress else { return };
         if self.total_sec <= 0.0 {
             return;
         }
-        let pct = ((self.out_offset_sec + (asec - self.seg_start_sec) / self.speed) / self.total_sec * 100.0).clamp(0.0, 100.0);
+        let pct = (out_sec / self.total_sec * 100.0).clamp(0.0, 100.0);
         // Só notifica a cada 0,5% — quem consome ainda limita por tempo.
         let step = (pct * 2.0) as i32;
         if step == self.last_pct_step {
@@ -1058,6 +1080,71 @@ impl<'a> Export<'a> {
                 return false;
             }
         }
+    }
+
+    /// O `drain_encoder` do AV2. `finish`: não há mais quadros, espera até o último pacote
+    /// (o encoder segura dezenas deles, o que leva segundos). `false` = falhou ou cancelou.
+    fn drain_av2(&mut self, finish: bool) -> bool {
+        let Some(mut enc) = self.av2.take() else { return true };
+        let ok = loop {
+            match enc.receive() {
+                Av2Out::Packet { data, pts, key } => {
+                    if !self.write_av2_packet(data, pts, key) {
+                        break false;
+                    }
+                }
+                Av2Out::Empty if !finish => break true,
+                Av2Out::Empty => {
+                    if self.is_canceled() {
+                        break false;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                Av2Out::End => break true,
+                Av2Out::Failed => {
+                    log!("Export: o encoder AV2 falhou.");
+                    break false;
+                }
+            }
+        };
+        if !ok && !self.is_canceled() {
+            let e = enc.last_error();
+            if !e.is_empty() {
+                log!("Export: AV2: {e}");
+            }
+        }
+        self.av2 = Some(enc);
+        ok
+    }
+
+    fn write_av2_packet(&mut self, data: &[u8], pts: i64, key: bool) -> bool {
+        let a = self.a;
+        let frame_dur = unsafe { (a.util.av_rescale_q)(1, AVRational { num: 1, den: self.out_fps.max(1) }, self.enc_tb) }.max(1);
+        let w = unsafe {
+            let r = (a.codec.av_new_packet)(self.enc_pkt.ptr(), data.len() as c_int);
+            if r < 0 {
+                log!("Export: av_new_packet falhou ({}).", av_err_str(r));
+                return false;
+            }
+            std::ptr::copy_nonoverlapping(data.as_ptr(), self.enc_pkt.data, data.len());
+            // Um pacote por quadro mostrado, na ordem da tela: dts = pts.
+            self.enc_pkt.pts = pts;
+            self.enc_pkt.dts = pts;
+            self.enc_pkt.duration = frame_dur;
+            self.enc_pkt.flags = key as c_int; // AV_PKT_FLAG_KEY
+            self.enc_pkt.stream_index = (*self.out_vstream).index;
+            (a.codec.av_packet_rescale_ts)(self.enc_pkt.ptr(), self.enc_tb, (*self.out_vstream).time_base);
+            self.enc_pkt.pos = -1;
+            self.out.write(self.enc_pkt.ptr())
+        };
+        self.enc_pkt.unref();
+        if w < 0 {
+            log!("Export: av_interleaved_write_frame falhou ({}).", av_err_str(w));
+            return false;
+        }
+        // O encoder segura muitos quadros e é ele o gargalo: o progresso é o do que SAIU.
+        self.report_output_progress(pts_to_sec(pts, self.enc_tb));
+        true
     }
 
     // ---- fila do MP3 (quadros de 1152) ------------------------------------------
@@ -1444,6 +1531,14 @@ impl<'a> Export<'a> {
         }
         self.last_enc_pts = pts;
         self.out_frame.pts = pts;
+        if let Some(enc) = &mut self.av2 {
+            if !enc.send(Some(&self.out_frame), pts) {
+                log!("Export: o encoder AV2 recusou um quadro ({}).", enc.last_error());
+                return false;
+            }
+            self.vid_frames_encoded += 1;
+            return self.drain_av2(false);
+        }
         let enc = self.enc_ctx.as_ref().map_or(std::ptr::null_mut(), CodecCtx::ptr);
         let r = unsafe { (self.a.codec.avcodec_send_frame)(enc, self.out_frame.ptr()) };
         if r < 0 {
@@ -1548,9 +1643,8 @@ impl<'a> Export<'a> {
     /// e sem o segundo uso o fim de cada trecho sairia cortado).
     fn pump_decoder(&mut self) {
         let a = self.a;
-        let dec = self.dec_ctx.as_ref().map_or(std::ptr::null_mut(), CodecCtx::ptr);
         loop {
-            let r = unsafe { (a.codec.avcodec_receive_frame)(dec, self.frame.ptr()) };
+            let r = self.vdec_receive();
             if r == AVERROR_EAGAIN || r == AVERROR_EOF {
                 break;
             }
@@ -1633,8 +1727,11 @@ impl<'a> Export<'a> {
                     brk = true;
                     break 'q;
                 }
-                let sec = pts_to_sec(self.frame.pts, self.video_tb);
-                self.report_progress(sec);
+                // No AV2 quem anda o progresso é o que sai do encoder (`write_av2_packet`).
+                if self.av2.is_none() {
+                    let sec = pts_to_sec(self.frame.pts, self.video_tb);
+                    self.report_progress(sec);
+                }
             }
             self.frame.unref();
             if brk {
@@ -1651,15 +1748,14 @@ impl<'a> Export<'a> {
     fn probe_video_decode(&mut self) -> (bool, c_int) {
         const PROBE_PACKETS: u32 = 120;
         let a = self.a;
-        let dec = self.dec_ctx.as_ref().map_or(std::ptr::null_mut(), CodecCtx::ptr);
         let mut err = 0;
         let mut n = 0u32;
         let mut ok = false;
         self.probe_fmt = AV_PIX_FMT_NONE;
         unsafe {
             (a.format.av_seek_frame)(self.src.ptr(), -1, 0, AVSEEK_FLAG_BACKWARD);
-            (a.codec.avcodec_flush_buffers)(dec);
         }
+        self.vdec_flush();
         while n < PROBE_PACKETS && unsafe { (a.format.av_read_frame)(self.src.ptr(), self.pkt.ptr()) } == 0 {
             let mut stop = false;
             'p: {
@@ -1667,12 +1763,12 @@ impl<'a> Export<'a> {
                     break 'p;
                 }
                 n += 1;
-                let r = unsafe { (a.codec.avcodec_send_packet)(dec, self.pkt.ptr()) };
+                let r = self.vdec_send(self.pkt.ptr());
                 if r < 0 {
                     err = r;
                     break 'p;
                 }
-                let r = unsafe { (a.codec.avcodec_receive_frame)(dec, self.frame.ptr()) };
+                let r = self.vdec_receive();
                 if r == 0 {
                     self.probe_fmt = self.frame.format;
                     self.frame.unref();
@@ -1690,14 +1786,26 @@ impl<'a> Export<'a> {
             }
         }
         // Com threading em quadros o 1º quadro pode estar preso no decoder.
-        if !ok && unsafe { (a.codec.avcodec_send_packet)(dec, std::ptr::null()) } >= 0 && unsafe { (a.codec.avcodec_receive_frame)(dec, self.frame.ptr()) } == 0 {
+        if !ok && self.vdec_send(std::ptr::null()) >= 0 && self.vdec_receive() == 0 {
             self.probe_fmt = self.frame.format;
             self.frame.unref();
             ok = true;
         }
         // Sai do modo dreno e esquece o que decodificou: o trecho recomeça.
-        unsafe { (a.codec.avcodec_flush_buffers)(dec) };
+        self.vdec_flush();
         (ok, err)
+    }
+
+    fn vdec_send(&self, pkt: *const AVPacket) -> c_int {
+        self.dec_ctx.as_ref().map_or(AVERROR_EOF, |d| d.send(pkt))
+    }
+    fn vdec_receive(&self) -> c_int {
+        self.dec_ctx.as_ref().map_or(AVERROR_EOF, |d| d.receive(self.frame.ptr()))
+    }
+    fn vdec_flush(&self) {
+        if let Some(d) = &self.dec_ctx {
+            d.flush();
+        }
     }
 
     fn vstream_par(&self) -> Option<&AVCodecParameters> {
@@ -1717,7 +1825,7 @@ impl<'a> Export<'a> {
         if unsafe { (a.codec.avcodec_parameters_to_context)(c2.ptr(), par) } < 0 || c2.open(d) < 0 {
             return false;
         }
-        self.dec_ctx = Some(c2);
+        self.dec_ctx = Some(VideoDec::Ffmpeg(c2));
         self.vdec_name = unsafe { crate::ffi::cstr_to_string((*d).name) };
         true
     }
@@ -1727,6 +1835,14 @@ impl<'a> Export<'a> {
     fn open_sw_video_decoder(&mut self) -> bool {
         self.dec_ctx = None;
         let Some(par) = self.vstream_par() else { return false };
+        if av2::is_av2(par) {
+            self.dec_ctx = VideoDec::open(par, true);
+            self.vdec_name = "av2".into();
+            if self.dec_ctx.is_none() {
+                log!("Export: a origem e AV2 e a DLL do AV2 nao esta disponivel.");
+            }
+            return self.dec_ctx.is_some();
+        }
         let codec_id = par.codec_id;
         let a = self.a;
         let d = unsafe { (a.codec.avcodec_find_decoder)(codec_id) };
@@ -1750,7 +1866,7 @@ impl<'a> Export<'a> {
             log!("Export: avcodec_open2 (decoder) falhou ({}).", av_err_str(rc));
             return false;
         }
-        self.dec_ctx = Some(ctx);
+        self.dec_ctx = Some(VideoDec::Ffmpeg(ctx));
         true
     }
 
@@ -1799,7 +1915,7 @@ impl<'a> Export<'a> {
             log!("Export: decoder \"{name}\" com D3D11VA nao abriu ({}).", av_err_str(r));
             return false;
         }
-        self.dec_ctx = Some(c2);
+        self.dec_ctx = Some(VideoDec::Ffmpeg(c2));
         self.vdec_name = unsafe { crate::ffi::cstr_to_string((*d).name) };
         true
     }
@@ -1870,10 +1986,11 @@ impl<'a> Export<'a> {
         // cada segundo da saída contém `speed` segundos da origem — fps × speed quadros
         // é o teto (limitado ao que o container e o encoder aguentam).
         let is_svt = opts.encoder_name.to_lowercase() == "libsvtav1";
+        let is_av2 = opts.encoder_name.to_lowercase() == AV2_ENCODER;
         let mut out_fps = opts.target_fps;
         if self.speed_mode {
             let cap = 1.max((fps as f64 * self.speed + 1e-6).floor() as i32);
-            let cap = if is_svt { cap.min(EXPORT_FPS_MAX_SVT) } else { cap.min(EXPORT_FPS_MAX) };
+            let cap = cap.min(export_fps_cap(&opts.encoder_name));
             if out_fps <= 0 || out_fps > cap {
                 out_fps = cap;
             }
@@ -1928,8 +2045,9 @@ impl<'a> Export<'a> {
             }
 
             // ---- encoder de vídeo ----
-            let encoder: *const AVCodec = unsafe { (a.codec.avcodec_find_encoder_by_name)(to_utf8(&opts.encoder_name).as_ptr()) };
-            if encoder.is_null() {
+            let encoder: *const AVCodec =
+                if is_av2 { std::ptr::null() } else { unsafe { (a.codec.avcodec_find_encoder_by_name)(to_utf8(&opts.encoder_name).as_ptr()) } };
+            if encoder.is_null() && !is_av2 {
                 log!("Export: encoder \"{}\" nao existe no avcodec.", opts.encoder_name);
                 return Err(NoEncoder);
             }
@@ -1954,7 +2072,17 @@ impl<'a> Export<'a> {
             // o contexto meio-desmontado.
             let mut attempt = 0;
             let mut rc = -1;
-            loop {
+            if is_av2 {
+                let q = calibrated_quality(&Q_EXP_SVTAV2, crf, 1, 255);
+                match Av2Enc::open(out_w, out_h, out_fps, q, out_fps * OUT_KEYINT_SEC) {
+                    Ok(e) => {
+                        self.av2 = Some(e);
+                        rc = 0;
+                    }
+                    Err(e) => log!("Export: o encoder AV2 nao abriu ({out_w}x{out_h} @{out_fps}fps): {e}"),
+                }
+            }
+            while !is_av2 {
                 self.enc_ctx = None;
                 let ctx = CodecCtx::alloc(encoder).ok_or(Error)?;
                 unsafe {
@@ -2057,7 +2185,11 @@ impl<'a> Export<'a> {
             }
             let enc = self.enc_ctx.as_ref().map_or(std::ptr::null_mut(), CodecCtx::ptr);
             unsafe {
-                if (a.codec.avcodec_parameters_from_context)((*self.out_vstream).codecpar, enc) < 0 {
+                if let Some(e) = &self.av2 {
+                    if !av2::mark_stream(&mut *(*self.out_vstream).codecpar, self.out_w, self.out_h, e.header()) {
+                        return Err(Error);
+                    }
+                } else if (a.codec.avcodec_parameters_from_context)((*self.out_vstream).codecpar, enc) < 0 {
                     return Err(Error);
                 }
                 (*self.out_vstream).time_base = self.enc_tb;
@@ -2313,10 +2445,8 @@ impl<'a> Export<'a> {
                 } else {
                     (a.format.av_seek_frame)(self.src.ptr(), -1, 0, AVSEEK_FLAG_BACKWARD);
                 }
-                if let Some(d) = &self.dec_ctx {
-                    (a.codec.avcodec_flush_buffers)(d.ptr());
-                }
             }
+            self.vdec_flush();
             for t in &mut self.tracks {
                 if let Some(d) = &t.dec {
                     unsafe { (a.codec.avcodec_flush_buffers)(d.ptr()) };
@@ -2348,8 +2478,7 @@ impl<'a> Export<'a> {
                         if self.video_done {
                             break 'pk;
                         }
-                        let dec = self.dec_ctx.as_ref().map_or(std::ptr::null_mut(), CodecCtx::ptr);
-                        let rc = unsafe { (a.codec.avcodec_send_packet)(dec, self.pkt.ptr()) };
+                        let rc = self.vdec_send(self.pkt.ptr());
                         if rc < 0 {
                             // Um pacote ruim isolado não derruba a exportação, mas tem que
                             // aparecer no log: recusa em TODO pacote passava calada.
@@ -2443,13 +2572,11 @@ impl<'a> Export<'a> {
             // segundo de vídeo sumindo do fim, calado. Depois de um send(nil) o decoder
             // fica em modo dreno; quem o devolve à vida é o flush no topo do próximo
             // trecho.
-            if !self.video_done {
-                if let Some(d) = &self.dec_ctx {
-                    unsafe { (a.codec.avcodec_send_packet)(d.ptr(), std::ptr::null()) };
-                    self.pump_decoder();
-                    if self.failed {
-                        break;
-                    }
+            if !self.video_done && self.dec_ctx.is_some() {
+                self.vdec_send(std::ptr::null());
+                self.pump_decoder();
+                if self.failed {
+                    break;
                 }
             }
 
@@ -2488,6 +2615,11 @@ impl<'a> Export<'a> {
             unsafe { (a.codec.avcodec_send_frame)(enc, std::ptr::null()) };
             let (stream, tb) = (self.out_vstream, self.enc_tb);
             self.drain_encoder(enc, stream, tb);
+        }
+        if let Some(e) = &mut self.av2 {
+            if !e.send(None, 0) || !self.drain_av2(true) {
+                return Err(if self.is_canceled() { Canceled } else { Error });
+            }
         }
         if self.speed_mode {
             // Inclui a mistura (aouts[0] usa o mix_ctx): o que sobrou na fila sai num

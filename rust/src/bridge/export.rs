@@ -26,8 +26,8 @@ use serde_json::Value;
 
 use crate::export_captions::CaptionTurn;
 use crate::ffmpeg_export::{
-    compute_export_layout, export_video, resolve_export_encoder, ExportOptions, ExportResult, ExportSegment,
-    EXPORT_FPS_MAX, EXPORT_FPS_MAX_SVT, EXPORT_SPEED_MAX,
+    compute_export_layout, export_fps_cap, export_video, resolve_export_encoder, ExportOptions, ExportResult, ExportSegment,
+    EXPORT_SPEED_MAX,
 };
 use crate::types::{RecordingMeta, RecordingRegion};
 use crate::{encoder, lang, log, mainthread, player};
@@ -471,11 +471,8 @@ pub fn handle_export(req: ExportRequest) {
         if out_meta.fps <= 0 {
             if let Some(m) = &src_meta {
                 // Sem escolha = o teto, que o ffmpeg_export calcula igual: origem ×
-                // velocidade, limitado ao EXPORT_FPS_MAX.
-                out_meta.fps = ((m.fps as f64 * opts.speed + 1e-6).trunc() as i32).max(1).min(EXPORT_FPS_MAX);
-                if opts.encoder_name == "libsvtav1" && out_meta.fps > EXPORT_FPS_MAX_SVT {
-                    out_meta.fps = EXPORT_FPS_MAX_SVT;
-                }
+                // velocidade, limitado ao teto do encoder.
+                out_meta.fps = ((m.fps as f64 * opts.speed + 1e-6).trunc() as i32).max(1).min(export_fps_cap(&opts.encoder_name));
             }
         }
     }
@@ -494,7 +491,8 @@ pub fn handle_export(req: ExportRequest) {
         if mix_track_idx >= 0 && (original_audio || has_first) {
             opts.audio_streams = vec![mix_track_idx];
         }
-    } else if req.container.eq_ignore_ascii_case("mkv") {
+    } else if req.container.eq_ignore_ascii_case("mkv") || opts.encoder_name == crate::ffi::av2::AV2_ENCODER {
+        // AV2 só em MKV: ainda não há padrão dele para MP4.
         opts.container = "matroska".into();
         ext = ".mkv";
     } else {

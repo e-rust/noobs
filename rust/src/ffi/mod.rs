@@ -3,6 +3,7 @@
 //! exe sobe (e o `startup_check` consegue mostrar a mensagem de "falta
 //! arquivo") mesmo sem elas ao lado.
 
+pub mod av2;
 pub mod ffmpeg;
 
 /// Declara uma tabela de funções de uma DLL e o `load` que resolve todas.

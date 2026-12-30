@@ -103,6 +103,18 @@ impl ApplicationEvents {
     pub fn set_on_resume(self, ui: &mut Ui, value: impl Into<String>) {
         handles::write(ui, self.id, "on_resume", Into::<String>::into(value))
     }
+    pub fn on_background(self, ui: &Ui) -> String {
+        handles::text(ui, handles::read(ui, self.id, "on_background"))
+    }
+    pub fn set_on_background(self, ui: &mut Ui, value: impl Into<String>) {
+        handles::write(ui, self.id, "on_background", Into::<String>::into(value))
+    }
+    pub fn on_foreground(self, ui: &Ui) -> String {
+        handles::text(ui, handles::read(ui, self.id, "on_foreground"))
+    }
+    pub fn set_on_foreground(self, ui: &mut Ui, value: impl Into<String>) {
+        handles::write(ui, self.id, "on_foreground", Into::<String>::into(value))
+    }
     pub fn on_idle(self, ui: &Ui) -> String {
         handles::text(ui, handles::read(ui, self.id, "on_idle"))
     }

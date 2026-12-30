@@ -96,6 +96,8 @@
   "A última usada": "The last one used",
   "AV1 — hardware": "AV1 — hardware",
   "AV1 — software (SVT-AV1, CPU)": "AV1 — software (SVT-AV1, CPU)",
+  "AV2 é experimental: a exportação é muito lenta (minutos de vídeo podem levar horas) e, por enquanto, o arquivo só abre no NoOBS. Sai sempre em MKV, salvo na pasta de gravações.": "AV2 is experimental: exporting is very slow (minutes of video can take hours) and, for now, the file only opens in NoOBS. It is always an MKV, saved in the recordings folder.",
+  "AV2 — experimental (SVT-AV2, CPU)": "AV2 — experimental (SVT-AV2, CPU)",
   "Abril": "April",
   "Abrir": "Open",
   "Abrir com a última área capturada já selecionada": "Open with the last captured area already selected",

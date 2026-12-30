@@ -1,0 +1,26 @@
+# noobs-av2-enc.dll e noobs-av2-dec.dll. Antes, compile as duas bibliotecas (estaticas); ver LEIAME.md.
+cmake_minimum_required(VERSION 3.16)
+project(noobs_av2 C CXX)
+set(SVT_DIR "" CACHE PATH "Codigo do SVT-AV2")
+set(SVT_LIB "" CACHE FILEPATH "Biblioteca estatica do SVT-AV2")
+set(AVM_DIR "" CACHE PATH "Codigo do AVM")
+set(AVM_BUILD "" CACHE PATH "Pasta de compilacao do AVM")
+set(AVM_LIB "" CACHE FILEPATH "Biblioteca estatica do AVM")
+
+add_library(noobs-av2-enc SHARED noobs_av2.c)
+target_compile_definitions(noobs-av2-enc PRIVATE NB_ENC)
+target_include_directories(noobs-av2-enc PRIVATE "${SVT_DIR}/Source/API")
+target_link_libraries(noobs-av2-enc PRIVATE "${SVT_LIB}")
+
+add_library(noobs-av2-dec SHARED noobs_av2.c)
+target_compile_definitions(noobs-av2-dec PRIVATE NB_DEC)
+target_include_directories(noobs-av2-dec PRIVATE "${AVM_DIR}" "${AVM_BUILD}")
+target_link_libraries(noobs-av2-dec PRIVATE "${AVM_LIB}")
+
+foreach(t noobs-av2-enc noobs-av2-dec)
+  set_target_properties(${t} PROPERTIES LINKER_LANGUAGE CXX)
+  if(MSVC)
+    target_compile_options(${t} PRIVATE /O2 /W3 /utf-8)
+    target_link_options(${t} PRIVATE /OPT:REF /OPT:ICF /INCREMENTAL:NO)
+  endif()
+endforeach()

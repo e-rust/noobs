@@ -104,7 +104,11 @@ pub fn probe(path: &Path) -> Option<ProbeReport> {
             };
             if let Some(cp) = s.codecpar.as_ref() {
                 info.kind = media_type_to_kind(cp.codec_type);
-                info.codec = crate::ffi::cstr_to_string((a.codec.avcodec_get_name)(cp.codec_id));
+                info.codec = if crate::ffi::av2::is_av2(cp) {
+                    "av2".to_owned() // o FFmpeg do runtime não o conhece
+                } else {
+                    crate::ffi::cstr_to_string((a.codec.avcodec_get_name)(cp.codec_id))
+                };
                 info.width = cp.width;
                 info.height = cp.height;
                 info.channels = cp.ch_layout.nb_channels;

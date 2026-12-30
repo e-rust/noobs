@@ -16,7 +16,7 @@ use crate::types::{EncoderCaps, RecordingRegion};
 /// Exportação "padrão" da gravação comum: MP4, x264, CRF 23, as duas faixas
 /// copiadas, o arquivo inteiro (como UM trecho: a lista nunca vem vazia — o
 /// bridge recusa antes, e o `export_video` conta com isso).
-fn base(src: &str, dst_name: &str) -> ExportOptions {
+pub(super) fn base(src: &str, dst_name: &str) -> ExportOptions {
     let dur = crate::probe::probe(std::path::Path::new(src)).map_or(10.0, |r| r.duration);
     ExportOptions {
         segments: vec![ExportSegment { start_sec: 0.0, end_sec: dur }],
@@ -393,7 +393,15 @@ fn encoders_de_hardware_quando_a_placa_deixa() {
 fn lista_e_escolha_de_encoders() {
     need_dlls!();
     let sem_placa = EncoderCaps::default();
-    let ids: Vec<_> = list_export_encoders(&sem_placa).into_iter().map(|e| (e.id, e.libav_name, e.hardware)).collect();
+    // O AV2 depende só da DLL dele (`av2.rs` dos testes) e vem sempre por último.
+    let sem_av2 = |caps: &EncoderCaps| {
+        let mut l = list_export_encoders(caps);
+        if crate::ffi::av2::available() {
+            assert_eq!(l.pop().map(|e| (e.id, e.hardware)), Some(("av2-sw".into(), false)));
+        }
+        l
+    };
+    let ids: Vec<_> = sem_av2(&sem_placa).into_iter().map(|e| (e.id, e.libav_name, e.hardware)).collect();
     assert_eq!(ids, [("h264-sw".into(), "libx264".into(), false), ("av1-sw".into(), "libsvtav1".into(), false)]);
     assert_eq!(resolve_export_encoder("auto", &sem_placa), "libx264");
     assert_eq!(resolve_export_encoder("", &sem_placa), "libx264");
@@ -403,7 +411,7 @@ fn lista_e_escolha_de_encoders() {
     assert_eq!(resolve_export_encoder("lixo", &sem_placa), "libx264");
 
     let amd = EncoderCaps { h264_hw: true, hevc_hw: true, av1_hw: true, vendor: crate::types::GpuVendor::Amd, ..Default::default() };
-    let nomes: Vec<_> = list_export_encoders(&amd).into_iter().map(|e| e.libav_name).collect();
+    let nomes: Vec<_> = sem_av2(&amd).into_iter().map(|e| e.libav_name).collect();
     assert_eq!(nomes, ["h264_amf", "libx264", "av1_amf", "libsvtav1", "hevc_amf"]);
     // Com H.264 por hardware, o automático é ele.
     assert_eq!(resolve_export_encoder("auto", &amd), "h264_amf");

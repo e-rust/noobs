@@ -46,6 +46,7 @@ pub const AVMEDIA_TYPE_AUDIO: i32 = 1;
 pub const AVMEDIA_TYPE_DATA: i32 = 2;
 pub const AVMEDIA_TYPE_SUBTITLE: i32 = 3;
 
+pub const AV_CODEC_ID_NONE: i32 = 0;
 pub const AV_CODEC_ID_MJPEG: i32 = 7;
 pub const AV_CODEC_ID_H264: i32 = 27;
 pub const AV_CODEC_ID_HEVC: i32 = 173;
@@ -289,6 +290,8 @@ dll_api! {
     fn avcodec_get_name(id: c_int) -> *const c_char;
     fn av_packet_alloc() -> *mut AVPacket;
     fn av_packet_free(pkt: *mut *mut AVPacket);
+    /// Aloca os dados do pacote (com a folga que o FFmpeg pede).
+    fn av_new_packet(pkt: *mut AVPacket, size: c_int) -> c_int;
     fn av_packet_unref(pkt: *mut AVPacket);
     fn av_packet_rescale_ts(pkt: *mut AVPacket, tb_src: AVRational, tb_dst: AVRational);
     /// Cópia nova do pacote (referencia os mesmos dados; libera com `av_packet_free`).
@@ -319,6 +322,7 @@ dll_api! {
     fn av_dict_set(pm: *mut *mut c_void, key: *const c_char, value: *const c_char, flags: c_int) -> c_int;
     fn av_dict_free(pm: *mut *mut c_void);
     fn av_log_set_level(level: c_int);
+    fn av_mallocz(size: usize) -> *mut c_void;
     fn av_rescale_q(a: i64, bq: AVRational, cq: AVRational) -> i64;
     fn av_strerror(errnum: c_int, buf: *mut c_char, size: usize) -> c_int;
     fn av_image_get_buffer_size(pix_fmt: c_int, width: c_int, height: c_int, align: c_int) -> c_int;
@@ -380,7 +384,7 @@ pub struct FfmpegApi {
     pub scale: SwScaleApi,
 }
 
-fn open(name: &str) -> Result<libloading::Library, String> {
+pub(super) fn open(name: &str) -> Result<libloading::Library, String> {
     // Fora do Windows, primeiro a cópia ao lado do executável (a que o pacote leva). O RUNPATH
     // `$ORIGIN` do executável não vale para as dependências de uma `.so` aberta aqui: elas se
     // acham pelo `soname` das já abertas, por isso o `api` abre na ordem das dependências.

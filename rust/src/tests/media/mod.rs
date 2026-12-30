@@ -6,6 +6,7 @@
 //! As saídas vão pra `%TEMP%\noobs-test-<pid>\media\`.
 
 mod amostras;
+mod av2;
 mod captions;
 mod export;
 mod gen;

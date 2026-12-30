@@ -223,6 +223,18 @@ impl Form {
     pub fn set_key_preview(self, ui: &mut Ui, value: bool) {
         handles::write(ui, self.id, "key_preview", value)
     }
+    pub fn fixed_content(self, ui: &Ui) -> bool {
+        handles::read(ui, self.id, "fixed_content").and_then(|v| v.to_bool().ok()).unwrap_or_default()
+    }
+    pub fn set_fixed_content(self, ui: &mut Ui, value: bool) {
+        handles::write(ui, self.id, "fixed_content", value)
+    }
+    pub fn fit_to_screen(self, ui: &Ui) -> bool {
+        handles::read(ui, self.id, "fit_to_screen").and_then(|v| v.to_bool().ok()).unwrap_or_default()
+    }
+    pub fn set_fit_to_screen(self, ui: &mut Ui, value: bool) {
+        handles::write(ui, self.id, "fit_to_screen", value)
+    }
     pub fn zoom(self, ui: &Ui) -> f64 {
         handles::read(ui, self.id, "zoom").and_then(|v| v.to_f64().ok()).unwrap_or_default()
     }
@@ -438,6 +450,12 @@ impl Form {
     }
     pub fn set_on_visibility_change(self, ui: &mut Ui, value: impl Into<String>) {
         handles::write(ui, self.id, "on_visibility_change", Into::<String>::into(value))
+    }
+    pub fn on_safe_area_change(self, ui: &Ui) -> String {
+        handles::text(ui, handles::read(ui, self.id, "on_safe_area_change"))
+    }
+    pub fn set_on_safe_area_change(self, ui: &mut Ui, value: impl Into<String>) {
+        handles::write(ui, self.id, "on_safe_area_change", Into::<String>::into(value))
     }
     pub fn client_width(self, ui: &Ui) -> f64 {
         handles::read(ui, self.id, "client_width").and_then(|v| v.to_f64().ok()).unwrap_or_default()
