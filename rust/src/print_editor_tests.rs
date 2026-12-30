@@ -149,7 +149,7 @@ impl Ed {
 
     /// Clica no botão `b` da barra (as cores e a faixa de matizes: abre o seletor antes).
     fn button(&mut self, b: ShotButton) {
-        if matches!(b, ShotButton::Color(_) | ShotButton::Hue) && !with(|s| s.picker) {
+        if matches!(b, ShotButton::Color(_) | ShotButton::Hue | ShotButton::Opacity) && !with(|s| s.picker) {
             self.button(ShotButton::ColorMenu);
         }
         let c = with(|s| s.bar.as_ref().and_then(|bar| bar.button(b))).expect("o botão na barra").center();
@@ -544,6 +544,131 @@ fn seletor_de_cores() {
     take_done();
 }
 
+/// Arrasta a barra da opacidade (abre o seletor, se fechado) até `percent`; o seletor fica.
+fn slide_opacity(e: &mut Ed, percent: i32) {
+    if !with(|s| s.picker) {
+        e.button(ShotButton::ColorMenu);
+    }
+    let r = with(|s| s.bar.as_ref().and_then(|b| b.button(ShotButton::Opacity))).expect("a barra da opacidade");
+    let y = r.center().y;
+    e.down(r.center().x, y);
+    e.mv(opacity_x(r, percent), y);
+    e.up(opacity_x(r, percent), y);
+    assert!(with(|s| s.picker && s.slide.is_none()), "soltar deixa o seletor aberto");
+}
+
+/// A barra da opacidade: o marca-texto tem a dele (nasce em 50%), as outras ferramentas
+/// dividem outra (100%), as marcas já feitas ficam como estavam e o próximo print lembra.
+#[test]
+fn barra_da_opacidade() {
+    let _t = crate::testkit::begin();
+    let mut e = Ed::open();
+    e.drag((100.0, 100.0), (700.0, 500.0));
+    assert_eq!(with(|s| (s.opacity, s.marker_opacity)), (100, 50), "os padrões da instalação nova");
+    let alpha = |e: &Ed| match e.marks().last() {
+        Some(an::Mark::Arrow(a)) => an::opacity_of(a.color),
+        Some(an::Mark::Rect(f)) => an::opacity_of(f.color),
+        Some(an::Mark::Stroke(k)) => an::opacity_of(k.color),
+        m => panic!("{m:?}"),
+    };
+
+    e.button(ShotButton::Tool(Tool::Marker));
+    e.drag((150.0, 150.0), (300.0, 150.0));
+    assert_eq!(alpha(&e), 50);
+    slide_opacity(&mut e, 85);
+    assert_eq!(with(|s| (s.opacity, s.marker_opacity)), (100, 85), "só a do marca-texto");
+    // A cor escolhida depois não mexe na opacidade.
+    e.button(ShotButton::Color(1));
+    e.drag((150.0, 200.0), (300.0, 200.0));
+    assert_eq!(alpha(&e), 85);
+
+    e.button(ShotButton::Tool(Tool::Arrow));
+    e.drag((150.0, 250.0), (300.0, 250.0));
+    assert_eq!(alpha(&e), 100, "a seta continua opaca");
+    slide_opacity(&mut e, 40);
+    // Fora das pontas, vale o limite; a roda sobre a barra anda de 5 em 5.
+    let r = with(|s| s.bar.as_ref().and_then(|b| b.button(ShotButton::Opacity))).unwrap();
+    assert_eq!((opacity_at(r, r.x - 50.0), opacity_at(r, r.right() + 50.0)), (an::OPACITY_MIN, an::OPACITY_MAX));
+    let (at, width) = (r.center(), with(|s| s.width));
+    e.mv(at.x, at.y);
+    e.h.ui.wheel(e.form, WheelEvent { position: at, delta: PointF::new(0.0, -2.0 * WHEEL_LINE), lines: true, ..Default::default() });
+    assert_eq!(with(|s| (s.opacity, s.width)), (30, width), "a espessura fica");
+    e.key(Key::Escape);
+    e.button(ShotButton::Tool(Tool::Rect));
+    e.drag((150.0, 300.0), (300.0, 400.0));
+    assert_eq!(alpha(&e), 30, "as outras ferramentas dividem a mesma");
+    assert_eq!(e.marks().len(), 4);
+
+    e.close();
+    take_done();
+    with(|s| *s = State::default());
+    with(reset);
+    assert_eq!(with(|s| (s.opacity, s.marker_opacity, s.color)), (30, 85, an::PALETTE[1]), "lidas do config");
+}
+
+/// Uma seta translúcida sai na imagem num tom só: o corpo não escurece dentro da ponta.
+#[test]
+fn seta_translucida_sem_emenda() {
+    let _t = crate::testkit::begin();
+    let mut e = Ed::open();
+    e.drag((100.0, 100.0), (700.0, 500.0));
+    assert_eq!(with(|s| s.tool), Some(Tool::Arrow));
+    e.wheel(12); // 16 px: a ponta com 83
+    slide_opacity(&mut e, 50);
+    e.key(Key::Escape);
+    e.drag((200.0, 300.0), (500.0, 300.0));
+    e.button(ShotButton::Save);
+    let d = take_done().pop().flatten().expect("salvo");
+    let bg = px(&d, 200, 100);
+    let body = px(&d, 250 - 100, 200);
+    assert_ne!(body, bg, "a seta está lá");
+    // (417 é a base da ponta; o corpo entrava nela até 434.)
+    for x in (210..480).step_by(3) {
+        let c = px(&d, x - 100, 200);
+        let near = |a: u8, b: u8| a.abs_diff(b) <= 2;
+        assert!(near(c.0, body.0) && near(c.1, body.1) && near(c.2, body.2), "x = {x}: {c:?} em vez de {body:?}");
+    }
+    let full = an::COLOR;
+    let half = |bg: u8, shift: u32| (u32::from(bg) + ((full >> shift) & 0xFF)) / 2;
+    for (got, want) in [(body.0, half(bg.0, 16)), (body.1, half(bg.1, 8)), (body.2, half(bg.2, 0))] {
+        assert!(u32::from(got).abs_diff(want) <= 3, "metade da cor, metade do fundo: {body:?} sobre {bg:?}");
+    }
+}
+
+/// A opacidade de um texto: digitando, a dele e a dos próximos; com o botão direito num já
+/// escrito, só a dele, e o Ctrl+Z volta.
+#[test]
+fn opacidade_do_texto() {
+    let _t = crate::testkit::begin();
+    let mut e = Ed::open();
+    e.drag((100.0, 100.0), (700.0, 500.0));
+    e.button(ShotButton::Tool(Tool::Text));
+    e.click(200.0, 200.0);
+    e.h.type_text("teste");
+    let memo = e.texts()[0].memo;
+    slide_opacity(&mut e, 60);
+    assert_eq!((an::opacity_of(e.texts()[0].color), with(|s| (s.opacity, s.typing))), (60, (60, Some(memo))));
+    let shown = e.h.ui.get_prop(memo, "text_color").expect("a cor do Memo");
+    assert!(format!("{shown:?}").contains("153"), "o Memo translúcido: {shown:?}");
+    e.key(Key::Escape); // o seletor
+    e.key(Key::Enter); // o texto
+    e.button(ShotButton::Tool(Tool::Marker));
+
+    let c = memo_rect(&e.h.ui, memo).expect("o texto").center();
+    e.h.ui.pointer_down(e.form, Ed::ev(c.x, c.y, PointerButton::Secondary));
+    e.h.ui.pointer_up(e.form, Ed::ev(c.x, c.y, PointerButton::Secondary));
+    e.h.settle();
+    assert_eq!(with(|s| picker_opacity(s)), 60, "a barra mostra a do texto");
+    slide_opacity(&mut e, 20);
+    e.button(ShotButton::Color(3));
+    assert_eq!(e.texts()[0].color, an::with_opacity(an::PALETTE[3], 20), "a cor e a opacidade");
+    assert_eq!(with(|s| (s.opacity, s.marker_opacity)), (60, 50), "as das próximas marcas ficam");
+    e.ctrl('z');
+    assert_eq!(e.texts()[0].color, an::with_opacity(an::COLOR, 60), "um passo do Desfazer");
+    e.close();
+    take_done();
+}
+
 /// O botão direito de novo, com o seletor aberto: ele vai para o novo ponto, também no vão
 /// entre ele e a barra; perto da barra, abre para cima do clique, dentro da área.
 #[test]
@@ -558,9 +683,9 @@ fn botao_direito_leva_o_seletor() {
     };
     let at = |r: RectF| (r.x, r.y);
     assert_eq!(at(right(300.0, 200.0)), (300.0, 200.0));
-    assert_eq!(at(right(350.0, 400.0)), (350.0, 400.0), "abaixo dele, no vão até a barra");
-    let r = right(400.0, 495.0);
-    assert_eq!((r.x, r.bottom()), (400.0, 495.0), "perto da barra: para cima do clique");
+    assert_eq!(at(right(350.0, 370.0)), (350.0, 370.0), "abaixo dele, no vão até a barra");
+    let r = right(540.0, 495.0);
+    assert_eq!((r.x, r.bottom()), (540.0, 495.0), "perto da barra: para cima do clique");
     // Em cima dele mesmo, fica onde está.
     assert_eq!(right(r.x + 3.0, r.y + 3.0), r);
     e.close();
@@ -696,7 +821,7 @@ fn lapis_marca_texto_linha_e_desfazer() {
     e.button(ShotButton::Color(1)); // amarelo
     e.drag((300.0, 300.0), (400.0, 300.0));
     let Some(an::Mark::Stroke(k)) = e.marks().last().cloned() else { panic!("marca-texto: {:?}", e.marks()) };
-    assert!(k.marker && k.color == an::PALETTE[1]);
+    assert!(k.marker && k.color == an::with_opacity(an::PALETTE[1], an::OPACITY_MARKER));
 
     e.button(ShotButton::Tool(Tool::Line));
     e.drag((150.0, 450.0), (650.0, 450.0));
@@ -812,6 +937,42 @@ impl Screen {
         assert_eq!(wrong.map(|i| (i % W as usize, i / W as usize)), None, "sobrou desenho velho com o mouse em {x}, {y}");
         painted
     }
+}
+
+/// O editor com cada marca em opaco e translúcido e o seletor de cores aberto, num PNG para
+/// olhar (`NOOBS_PRINT_PNG`: o caminho). Rodar com `--ignored`.
+#[test]
+#[ignore]
+fn desenha_o_seletor_num_png() {
+    let Ok(path) = std::env::var("NOOBS_PRINT_PNG") else { return };
+    let _t = crate::testkit::begin();
+    let mut e = Ed::open();
+    e.drag((60.0, 60.0), (760.0, 520.0));
+    e.wheel(8);
+    for (i, percent) in [100, 40].into_iter().enumerate() {
+        let x = 90.0 + 330.0 * i as f32;
+        for (n, tool) in [Tool::Arrow, Tool::Line, Tool::Rect, Tool::Pen, Tool::Marker].into_iter().enumerate() {
+            if with(|s| s.tool) != Some(tool) {
+                e.button(ShotButton::Tool(tool));
+            }
+            slide_opacity(&mut e, percent);
+            e.button(ShotButton::Color(n));
+            let y = 90.0 + 55.0 * n as f32;
+            e.drag((x, y), (x + 280.0, y + 30.0));
+        }
+        e.button(ShotButton::Tool(Tool::Text));
+        slide_opacity(&mut e, percent);
+        e.button(ShotButton::Color(3));
+        e.click(x, 390.0);
+        e.h.type_text("Texto do print");
+        e.key(Key::Enter);
+    }
+    e.button(ShotButton::Tool(Tool::Marker));
+    slide_opacity(&mut e, 70);
+    let image = Screen::new(&mut e).image;
+    std::fs::write(path, crate::win::encode_png_rgba(W as u32, H as u32, &image)).unwrap();
+    e.close();
+    take_done();
 }
 
 /// Selecionar, mover e redimensionar a área repinta só o que muda, e nunca a tela inteira a

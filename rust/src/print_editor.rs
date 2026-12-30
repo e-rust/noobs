@@ -226,6 +226,8 @@ enum ShotButton {
     Color(usize),
     /// ...ou a faixa de matizes (a cor sai do ponto clicado ou arrastado).
     Hue,
+    /// ...e, embaixo, a barra da opacidade.
+    Opacity,
     /// Com o Ponteiro, no lugar da cor: o ponteiro atual; abre (ou fecha) o seletor dos
     /// ponteiros...
     PointerMenu,
@@ -443,7 +445,11 @@ struct State {
     start_tool: Option<Option<Tool>>,
     /// A ferramenta com que o editor abriu: sem trocar, a "última usada" do config fica.
     tool_at_open: Option<Tool>,
+    /// A cor das próximas marcas (opaca) e a opacidade delas (%): a do marca-texto e a das
+    /// outras ferramentas.
     color: u32,
+    opacity: i32,
+    marker_opacity: i32,
     width: f32,
     font_size: f32,
     text_style: i32,
@@ -474,7 +480,8 @@ struct State {
     recolor: Option<Recolor>,
     /// A ferramenta que o Esc soltou: continua sendo a "última usada" do próximo print.
     esc_tool: Option<Tool>,
-    hue_drag: bool,
+    /// A faixa do seletor sendo arrastada ([`ShotButton::Hue`] ou [`ShotButton::Opacity`]).
+    slide: Option<ShotButton>,
     hover: Option<ShotButton>,
     cursor: &'static str,
     /// Montando a imagem final: só o print e as marcas.
@@ -830,7 +837,7 @@ fn reset(s: &mut State) {
     s.picker_at = None;
     s.recolor = None;
     s.esc_tool = None;
-    s.hue_drag = false;
+    s.slide = None;
     s.hover = None;
     s.cursor = "crosshair";
     s.exporting = false;
@@ -858,7 +865,9 @@ fn load_prefs(s: &mut State) {
     s.pointer_size = num("shotPointerSize", pt::SIZE_DEFAULT, pt::SIZE_MIN, pt::SIZE_MAX);
     s.pointer_own = config::get_config_int("shotPointerOwn", 1) != 0;
     s.pointer_angle = pt::normalize_angle((num("shotPointerAngle", 0.0, -360.0, 360.0) / pt::ANGLE_STEP).round() * pt::ANGLE_STEP);
-    s.color = u32::from_str_radix(config::get_config_str("shotColor", "").trim(), 16).unwrap_or(an::COLOR);
+    s.color = u32::from_str_radix(config::get_config_str("shotColor", "").trim(), 16).unwrap_or(an::COLOR) | 0xFF00_0000;
+    s.opacity = config::get_config_int("shotOpacity", an::OPACITY_DEFAULT).clamp(an::OPACITY_MIN, an::OPACITY_MAX);
+    s.marker_opacity = config::get_config_int("shotMarkerOpacity", an::OPACITY_MARKER).clamp(an::OPACITY_MIN, an::OPACITY_MAX);
     s.tool = match config::get_config_str("shotTool", "").as_str() {
         "none" => None,
         key => Some(TOOLS.into_iter().find(|t| t.key() == key).unwrap_or(Tool::Arrow)),
@@ -894,6 +903,11 @@ fn save_prefs(s: &State) {
     }
     if config::get_config_int("shotPointerOwn", 1) != i32::from(s.pointer_own) {
         config::set_config_int("shotPointerOwn", i32::from(s.pointer_own));
+    }
+    for (key, default, value) in [("shotOpacity", an::OPACITY_DEFAULT, s.opacity), ("shotMarkerOpacity", an::OPACITY_MARKER, s.marker_opacity)] {
+        if config::get_config_int(key, default) != value {
+            config::set_config_int(key, value);
+        }
     }
     if config::get_config_int("shotTextStyle", 0) != s.text_style {
         config::set_config_int("shotTextStyle", s.text_style);
@@ -1215,7 +1229,21 @@ fn text_mut(s: &mut State, memo: ComponentId) -> Option<&mut TextMark> {
 
 /// A cor marcada no seletor: a do texto que ele está colorindo ou a das próximas marcas.
 fn picker_color(s: &State) -> u32 {
-    s.recolor.and_then(|r| text_of(s, r.memo)).map_or(s.color, |t| t.color)
+    s.recolor.and_then(|r| text_of(s, r.memo)).map_or(s.color, |t| t.color | 0xFF00_0000)
+}
+
+/// A opacidade (%) das próximas marcas da ferramenta de agora.
+fn tool_opacity(s: &State) -> i32 {
+    if s.tool == Some(Tool::Marker) {
+        s.marker_opacity
+    } else {
+        s.opacity
+    }
+}
+
+/// A opacidade marcada no seletor: a do texto que ele está colorindo ou a das próximas marcas.
+fn picker_opacity(s: &State) -> i32 {
+    s.recolor.and_then(|r| text_of(s, r.memo)).map_or_else(|| tool_opacity(s), |t| an::opacity_of(t.color))
 }
 
 /// Fechado o seletor, a troca de cor do texto vira um passo do Desfazer (se a cor mudou).
@@ -1225,6 +1253,9 @@ fn commit_recolor(s: &mut State) {
         s.items.push(Item::Colored { memo: r.memo, from: r.from });
     }
 }
+
+/// A altura do nome e da porcentagem em cima da barra da opacidade.
+const OPACITY_LABEL: f32 = 24.0;
 
 /// O número entre o − e o +.
 fn size_label(s: &State) -> String {
@@ -1322,11 +1353,13 @@ fn layout_bar(s: &State) -> Option<Bar> {
         buttons.push((ShotButton::PointerOwn, RectF::new(px + p, py + p + rows * (sw + g), pw - 2.0 * p, own_h)));
         picker = Some(RectF::new(px, py, pw, ph));
     } else if s.picker {
-        // Duas linhas de seis cores e a faixa de matizes embaixo.
+        // Duas linhas de seis cores, a faixa de matizes embaixo e a barra da opacidade, com o
+        // nome e a porcentagem em cima dela.
         let (sw, g, p, hue_h, cols) = (sx(k, 22.0), sx(k, 6.0), sx(k, 8.0), sx(k, 18.0), 6usize);
         let pw = 2.0 * p + cols as f32 * sw + (cols as f32 - 1.0) * g;
         let rows = an::PALETTE.len().div_ceil(cols) as f32;
-        let ph = 2.0 * p + rows * (sw + g) + hue_h;
+        let opacity_y = rows * (sw + g) + hue_h + sx(k, OPACITY_LABEL);
+        let ph = 2.0 * p + opacity_y + hue_h;
         let anchor = buttons.iter().find(|(b, _)| *b == ShotButton::ColorMenu).map_or(rect, |(_, r)| *r);
         let (px, py) = place(pw, ph, anchor, g);
         for i in 0..an::PALETTE.len() {
@@ -1334,6 +1367,7 @@ fn layout_bar(s: &State) -> Option<Bar> {
             buttons.push((ShotButton::Color(i), RectF::new(px + p + col * (sw + g), py + p + row * (sw + g), sw, sw)));
         }
         buttons.push((ShotButton::Hue, RectF::new(px + p, py + p + rows * (sw + g), pw - 2.0 * p, hue_h)));
+        buttons.push((ShotButton::Opacity, RectF::new(px + p, py + p + opacity_y, pw - 2.0 * p, hue_h)));
         picker = Some(RectF::new(px, py, pw, ph));
     }
     Some(Bar { rect, buttons, seps, picker })
@@ -1374,7 +1408,7 @@ fn tip_key(s: &State, b: ShotButton) -> Option<&'static str> {
         ShotButton::SaveOpen if s.edit.is_some() => "Salvar como cópia (Shift+Enter)",
         ShotButton::SaveOpen => "Salvar e abrir (Shift+Enter)",
         ShotButton::Save => "Salvar (Enter)",
-        ShotButton::Color(_) | ShotButton::Hue | ShotButton::PointerKind(_) | ShotButton::PointerOwn => return None,
+        ShotButton::Color(_) | ShotButton::Hue | ShotButton::Opacity | ShotButton::PointerKind(_) | ShotButton::PointerOwn => return None,
     })
 }
 
@@ -1403,6 +1437,18 @@ fn layout_tip(s: &State) -> Option<(String, RectF)> {
 fn hue_at(r: RectF, x: f32) -> u32 {
     let t = (x - r.x) / (r.width - 1.0).max(1.0);
     an::hsv(t.clamp(0.0, 1.0) * 360.0, 0.85, 0.95)
+}
+
+/// A opacidade (%) do ponto `x` da barra dela, no passo mais perto.
+fn opacity_at(r: RectF, x: f32) -> i32 {
+    let t = ((x - r.x) / (r.width - 1.0).max(1.0)).clamp(0.0, 1.0);
+    let steps = (an::OPACITY_MAX - an::OPACITY_MIN) / an::OPACITY_STEP;
+    an::OPACITY_MIN + (t * steps as f32).round() as i32 * an::OPACITY_STEP
+}
+
+/// Onde a opacidade `percent` está na barra dela (o contrário de [`opacity_at`]).
+fn opacity_x(r: RectF, percent: i32) -> f32 {
+    r.x + (percent - an::OPACITY_MIN) as f32 / (an::OPACITY_MAX - an::OPACITY_MIN) as f32 * (r.width - 1.0)
 }
 
 // ---------------------------------------------------------------------------
@@ -1555,7 +1601,7 @@ fn refresh_bar(ui: &mut Ui) {
 fn move_bar(ui: &mut Ui) {
     let (bar_id, old_tip, area) = with(|s| {
         let old_tip = layout_tip(s).map(|t| t.1);
-        if !s.picker && !s.hue_drag {
+        if !s.picker && s.slide.is_none() {
             commit_recolor(s);
         }
         s.bar = layout_bar(s);
@@ -1625,6 +1671,19 @@ pub(crate) fn text_style(size: f32, color: u32, align: TextAlign) -> TextStyle {
         h_align: align,
         v_align: TextAlign::Center,
         ..Default::default()
+    }
+}
+
+/// O xadrez claro atrás de uma cor translúcida: três quadrados na altura de `r`.
+fn checker(canvas: &mut dyn Canvas, r: RectF) {
+    canvas.fill_rect(r, 0.0, &solid(WHITE));
+    let side = r.height / 3.0;
+    let cols = (r.width / side).ceil() as i32;
+    for row in 0..3 {
+        for col in (row % 2..cols).step_by(2) {
+            let x = r.x + col as f32 * side;
+            canvas.fill_rect(RectF::new(x, r.y + row as f32 * side, side.min(r.right() - x), side), 0.0, &solid(0xFFB4_B4B4));
+        }
     }
 }
 
@@ -1762,7 +1821,7 @@ fn paint_bar(canvas: &mut dyn Canvas, ctx: &PaintCtx<'_>) {
                 ShotButton::ColorMenu | ShotButton::PointerMenu if s.picker => Some(HOVER_BG),
                 ShotButton::PointerKind(i) if pt::KINDS[i] == s.pointer_kind => Some(GREEN_SOFT),
                 ShotButton::PointerOwn if hov => Some(HOVER_BG),
-                ShotButton::Color(_) | ShotButton::Hue | ShotButton::Size => None,
+                ShotButton::Color(_) | ShotButton::Hue | ShotButton::Opacity | ShotButton::Size => None,
                 _ if hov => Some(HOVER_BG),
                 _ => None,
             };
@@ -1794,7 +1853,8 @@ fn paint_bar(canvas: &mut dyn Canvas, ctx: &PaintCtx<'_>) {
                     let side = r.height - 2.0 * m;
                     let sw = RectF::new(r.x + m, r.y + m, side, side);
                     canvas.fill_rect(sw.inflate(1.0), 0.0, &solid(0xFFA0_A0A0));
-                    canvas.fill_rect(sw, 0.0, &solid(s.color | 0xFF00_0000));
+                    checker(canvas, sw);
+                    canvas.fill_rect(sw, 0.0, &solid(an::with_opacity(s.color, tool_opacity(&s))));
                     let cs = sx(k, 12.0);
                     let cx = (sw.right() + r.right()) / 2.0;
                     ctx.draw_icon(canvas, "shot-caret", RectF::new(cx - cs / 2.0, r.center().y - cs / 2.0, cs, cs), an::color(0xFFDD_DDDD));
@@ -1837,6 +1897,24 @@ fn paint_bar(canvas: &mut dyn Canvas, ctx: &PaintCtx<'_>) {
                     let stops = (0..=6).map(|i| GradientStop { offset: i as f32 / 6.0, color: an::color(an::hsv(i as f32 * 60.0, 0.85, 0.95)) }).collect();
                     canvas.fill_rect(r.inflate(1.0), 0.0, &solid(0xFF60_6060));
                     canvas.fill_rect(*r, 0.0, &Brush::Linear { start: PointF::new(r.x, r.y), end: PointF::new(r.right(), r.y), stops });
+                }
+                ShotButton::Opacity => {
+                    let (c, percent) = (picker_color(&s), picker_opacity(&s));
+                    let label_h = sx(k, OPACITY_LABEL);
+                    let label = RectF::new(r.x, r.y - label_h, r.width, label_h);
+                    canvas.draw_text(&lang::tr("Opacidade"), label, &text_style(sx(k, 12.0), 0xFFDD_DDDD, TextAlign::Leading));
+                    canvas.draw_text(&format!("{percent}%"), label, &text_style(sx(k, 12.0), 0xFFDD_DDDD, TextAlign::Trailing));
+                    // A cor, da mais transparente à opaca, sobre o xadrez.
+                    let stops = [an::OPACITY_MIN, an::OPACITY_MAX].into_iter().enumerate().map(|(i, p)| GradientStop { offset: i as f32, color: an::color(an::with_opacity(c, p)) }).collect();
+                    canvas.fill_rect(r.inflate(1.0), 0.0, &solid(if hov { 0xFFA0_A0A0 } else { 0xFF60_6060 }));
+                    checker(canvas, *r);
+                    canvas.fill_rect(*r, 0.0, &Brush::Linear { start: PointF::new(r.x, r.y), end: PointF::new(r.right(), r.y), stops });
+                    // Onde está: um cursor branco com fio escuro, sem passar das pontas.
+                    let w = sx(k, 4.0);
+                    let x = (opacity_x(*r, percent) - w / 2.0).clamp(r.x, r.right() - w);
+                    let thumb = RectF::new(x, r.y - sx(k, 2.0), w, r.height + sx(k, 4.0));
+                    canvas.fill_rect(thumb.inflate(1.0), sx(k, 2.0), &solid(0xFF20_2020));
+                    canvas.fill_rect(thumb, sx(k, 1.0), &solid(WHITE));
                 }
                 _ => {}
             }
@@ -1884,7 +1962,7 @@ fn style_memo(ui: &mut Ui, t: &TextMark) {
     let m = t.memo;
     let _ = ui.set_prop(m, "font_family", "Segoe UI");
     let _ = ui.set_prop(m, "font_size", f64::from(t.size));
-    let _ = ui.set_prop(m, "text_color", format!("#{:06X}", t.color & 0x00FF_FFFF));
+    let _ = ui.set_prop(m, "text_color", an::color(t.color).to_hex());
     let _ = ui.set_prop(m, "font_weight", if t.style & an::STYLE_BOLD != 0 { "bold" } else { "normal" });
     let _ = ui.set_prop(m, "font_italic", t.style & an::STYLE_ITALIC != 0);
     let _ = ui.set_prop(m, "font_underline", t.style & an::STYLE_UNDERLINE != 0);
@@ -1892,7 +1970,7 @@ fn style_memo(ui: &mut Ui, t: &TextMark) {
 
 /// Um texto novo em `p` (a linha centrada no clique), já com o foco.
 fn new_text(ui: &mut Ui, p: PointF) {
-    let (layer, at, color, size, style) = with(|s| (s.texts, s.texts_at, s.color, s.font_size, s.text_style));
+    let (layer, at, color, size, style) = with(|s| (s.texts, s.texts_at, an::with_opacity(s.color, s.opacity), s.font_size, s.text_style));
     let Some(layer) = layer else { return };
     let memo = match ui.create("Memo", Some(layer)) {
         Ok(m) => m,
@@ -1935,7 +2013,8 @@ fn text_entered(ui: &mut Ui, memo: ComponentId) {
         let Some(t) = text_of(s, memo).copied() else { return false };
         s.typing = Some(memo);
         s.tool = Some(Tool::Text);
-        s.color = t.color;
+        s.color = t.color | 0xFF00_0000;
+        s.opacity = an::opacity_of(t.color);
         s.font_size = t.size;
         s.text_style = t.style;
         true
@@ -2026,7 +2105,7 @@ fn wire_memo(ui: &mut Ui, memo: ComponentId) {
 // ---------------------------------------------------------------------------
 
 /// A cor das próximas marcas, e a do texto sendo digitado, que continua. Com o seletor aberto
-/// num texto já escrito, só a dele.
+/// num texto já escrito, só a dele. A opacidade fica.
 fn set_color(ui: &mut Ui, c: u32) {
     let text = with(|s| {
         let other = s.recolor.map(|r| r.memo).filter(|&m| s.typing != Some(m));
@@ -2035,13 +2114,50 @@ fn set_color(ui: &mut Ui, c: u32) {
         }
         let m = other.or(s.typing)?;
         let t = text_mut(s, m)?;
-        t.color = c;
+        t.color = an::with_opacity(c, an::opacity_of(t.color));
         Some(*t)
     });
     if let Some(t) = text {
         style_memo(ui, &t);
     }
     refresh_bar(ui);
+}
+
+/// A opacidade (%) das próximas marcas (a do marca-texto é só dele) e a do texto sendo
+/// digitado. Com o seletor aberto num texto já escrito, só a dele.
+fn set_opacity(ui: &mut Ui, percent: i32) {
+    let percent = percent.clamp(an::OPACITY_MIN, an::OPACITY_MAX);
+    if with(|s| picker_opacity(s)) == percent {
+        return;
+    }
+    let text = with(|s| {
+        let other = s.recolor.map(|r| r.memo).filter(|&m| s.typing != Some(m));
+        if other.is_none() {
+            if s.tool == Some(Tool::Marker) {
+                s.marker_opacity = percent;
+            } else {
+                s.opacity = percent;
+            }
+        }
+        let m = other.or(s.typing)?;
+        let t = text_mut(s, m)?;
+        t.color = an::with_opacity(t.color, percent);
+        Some(*t)
+    });
+    if let Some(t) = text {
+        style_memo(ui, &t);
+    }
+    refresh_bar(ui);
+}
+
+/// O mouse em `x` (form) na faixa `b` do seletor: a matiz ou a opacidade dali.
+fn slide_to(ui: &mut Ui, b: ShotButton, x: f32) {
+    let Some(r) = with(|s| s.bar.as_ref().and_then(|bar| bar.button(b))) else { return };
+    match b {
+        ShotButton::Hue => set_color(ui, hue_at(r, x)),
+        ShotButton::Opacity => set_opacity(ui, opacity_at(r, x)),
+        _ => {}
+    }
 }
 
 /// Ctrl+B, Ctrl+I e Ctrl+S: liga e desliga o negrito, o itálico e o sublinhado do texto em
@@ -2114,6 +2230,11 @@ fn notches(delta: f32) -> i32 {
 fn wheel(ui: &mut Ui, e: &WheelEvent) {
     if with(|s| s.snap) {
         snap_wheel(ui, wheel_notches(e));
+        return;
+    }
+    // Sobre a barra da opacidade, a roda é dela.
+    if with(|s| s.picker && s.hover == Some(ShotButton::Opacity)) {
+        set_opacity(ui, with(|s| picker_opacity(s)) + wheel_notches(e) * an::OPACITY_STEP);
         return;
     }
     if e.modifiers.shift && with(|s| s.tool == Some(Tool::Pointer) && s.typing.is_none()) {
@@ -2220,11 +2341,10 @@ fn run_button(ui: &mut Ui, b: ShotButton, p: PointF) {
             with(|s| s.picker = false);
             set_color(ui, an::PALETTE[i]);
         }
-        ShotButton::Hue => {
-            // Arrastar na faixa escolhe a matiz; soltar fecha o seletor.
-            let Some(r) = with(|s| s.bar.as_ref().and_then(|b| b.button(ShotButton::Hue))) else { return };
-            with(|s| s.hue_drag = true);
-            set_color(ui, hue_at(r, p.x));
+        // Arrastar na faixa escolhe a matiz (soltar fecha o seletor) ou a opacidade.
+        ShotButton::Hue | ShotButton::Opacity => {
+            with(|s| s.slide = Some(b));
+            slide_to(ui, b, p.x);
         }
         ShotButton::Smaller => wheel_steps(ui, -1),
         ShotButton::Bigger => wheel_steps(ui, 1),
@@ -2262,7 +2382,7 @@ fn release_tool(ui: &mut Ui) {
 /// que está aberto. Num texto (ou na moldura do que era digitado), as cores são as dele, e a
 /// digitação nele continua. No meio de um arrasto, nada.
 fn right_click(ui: &mut Ui, p: PointF) {
-    let busy = with(|s| s.anchor.is_some() || s.drawing.is_some() || s.stroke.is_some() || s.adjust.is_some() || s.text_grab.is_some() || s.hue_drag);
+    let busy = with(|s| s.anchor.is_some() || s.drawing.is_some() || s.stroke.is_some() || s.adjust.is_some() || s.text_grab.is_some() || s.slide.is_some());
     if busy {
         return;
     }
@@ -2401,7 +2521,7 @@ fn stage_down(ui: &mut Ui, e: &PointerEvent) {
     }
     let p = e.position;
     let left = with(|s| s.left.take());
-    let busy = with(|s| s.anchor.is_some() || s.drawing.is_some() || s.stroke.is_some() || s.adjust.is_some() || s.text_grab.is_some() || s.hue_drag);
+    let busy = with(|s| s.anchor.is_some() || s.drawing.is_some() || s.stroke.is_some() || s.adjust.is_some() || s.text_grab.is_some() || s.slide.is_some());
     if busy {
         return;
     }
@@ -2420,7 +2540,7 @@ fn stage_down(ui: &mut Ui, e: &PointerEvent) {
     }) {
         return;
     }
-    let (editing, sel, width, color, tool, k) = with(|s| (s.editing, s.sel, s.width, s.color, s.tool, s.k));
+    let (editing, sel, width, color, tool, k) = with(|s| (s.editing, s.sel, s.width, an::with_opacity(s.color, tool_opacity(s)), s.tool, s.k));
     // Com uma área escolhida, o Shift+clique (fora ou dentro dela) troca pela janela ou parte
     // clicada: soltar sem arrastar a escolhe; arrastando, junta as do arrasto, e sem nada a de
     // antes volta.
@@ -2745,7 +2865,7 @@ fn bar_down(ui: &mut Ui, e: &PointerEvent) {
     // Seletor aberto e um botão da barra: fecha ele e o botão funciona (menos o da cor,
     // que era o que fechava).
     let picker = with(|s| s.picker);
-    if picker && !matches!(b, ShotButton::Color(_) | ShotButton::Hue | ShotButton::PointerKind(_) | ShotButton::PointerOwn) {
+    if picker && !matches!(b, ShotButton::Color(_) | ShotButton::Hue | ShotButton::Opacity | ShotButton::PointerKind(_) | ShotButton::PointerOwn) {
         with(|s| s.picker = false);
         refresh_bar(ui);
         if matches!(b, ShotButton::ColorMenu | ShotButton::PointerMenu) {
@@ -2757,10 +2877,8 @@ fn bar_down(ui: &mut Ui, e: &PointerEvent) {
 
 fn bar_move(ui: &mut Ui, e: &PointerEvent) {
     let p = bar_point(e.position);
-    if with(|s| s.hue_drag) {
-        if let Some(r) = with(|s| s.bar.as_ref().and_then(|b| b.button(ShotButton::Hue))) {
-            set_color(ui, hue_at(r, p.x));
-        }
+    if let Some(b) = with(|s| s.slide) {
+        slide_to(ui, b, p.x);
         return;
     }
     let b = button_at(p);
@@ -2780,7 +2898,8 @@ fn bar_up(ui: &mut Ui, e: &PointerEvent) {
         }
         return;
     }
-    if with(|s| std::mem::replace(&mut s.hue_drag, false)) {
+    // Escolhida a matiz, o seletor fecha; a opacidade o deixa aberto (para a cor, ou outro ajuste).
+    if with(|s| s.slide.take()) == Some(ShotButton::Hue) {
         with(|s| s.picker = false);
         refresh_bar(ui);
     }
@@ -2914,7 +3033,7 @@ fn wire(ui: &mut Ui, f: &crate::generated::FrmPrintComponents) {
         }
     });
     on(ui, bar, "on_pointer_leave", |ui, _, _| {
-        if !with(|s| s.hue_drag) {
+        if with(|s| s.slide.is_none()) {
             set_hover(ui, None);
         }
     });

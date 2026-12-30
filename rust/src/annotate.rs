@@ -83,8 +83,24 @@ impl Frame {
 
 /// Quantas vezes a espessura escolhida o marca-texto tem.
 pub const MARKER_SCALE: f32 = 3.0;
-/// A opacidade do marca-texto (0..255).
-const MARKER_ALPHA: u32 = 0x80;
+/// A opacidade (%), os limites e o passo da barra do seletor de cores. O marca-texto tem a
+/// dele: nasce translúcido.
+pub const OPACITY_DEFAULT: i32 = 100;
+pub const OPACITY_MARKER: i32 = 50;
+pub const OPACITY_MIN: i32 = 10;
+pub const OPACITY_MAX: i32 = 100;
+pub const OPACITY_STEP: i32 = 5;
+
+/// A cor `argb` com `percent` de opacidade.
+pub fn with_opacity(argb: u32, percent: i32) -> u32 {
+    let a = (percent.clamp(0, 100) as f32 * 2.55).round() as u32;
+    (argb & 0x00FF_FFFF) | (a << 24)
+}
+
+/// A opacidade (%) da cor `argb`.
+pub fn opacity_of(argb: u32) -> i32 {
+    ((argb >> 24) as f32 / 2.55).round() as i32
+}
 
 /// Um traço livre (o lápis ou o marca-texto): os pontos por onde o mouse passou.
 #[derive(Debug, Clone, PartialEq)]
@@ -103,15 +119,6 @@ impl Stroke {
             self.width * MARKER_SCALE
         } else {
             self.width
-        }
-    }
-
-    /// A cor desenhada (o marca-texto, translúcido).
-    pub fn drawn_color(&self) -> u32 {
-        if self.marker {
-            (self.color & 0x00FF_FFFF) | (MARKER_ALPHA << 24)
-        } else {
-            self.color
         }
     }
 
@@ -280,6 +287,27 @@ pub fn shape(a: &Arrow) -> ((f32, f32), (f32, f32), [(f32, f32); 3]) {
     ((a.x1, a.y1), shaft_end, head)
 }
 
+/// O contorno da seta inteira (o corpo, com o começo redondo, e a ponta), sem sobreposição.
+/// Só para a seta mais longa que a ponta.
+fn outline(a: &Arrow) -> Vec<(f32, f32)> {
+    /// Em quantos trechos a meia-volta do começo é feita.
+    const ROUND: usize = 16;
+    let len = a.len().max(0.001);
+    let (dx, dy) = ((a.x2 - a.x1) / len, (a.y2 - a.y1) / len);
+    let (head_len, half) = head_size(a.width);
+    let r = a.width / 2.0;
+    // Em relação à seta: `along` a partir de um ponto, `side` para o lado.
+    let at = |(x, y): (f32, f32), along: f32, side: f32| (x + dx * along - dy * side, y + dy * along + dx * side);
+    let (start, tip) = ((a.x1, a.y1), (a.x2, a.y2));
+    let mut out = vec![tip, at(tip, -head_len, half), at(tip, -head_len, r)];
+    out.extend((0..=ROUND).map(|i| {
+        let t = std::f32::consts::PI * i as f32 / ROUND as f32;
+        at(start, -r * t.sin(), r * t.cos())
+    }));
+    out.extend([at(tip, -head_len, -r), at(tip, -head_len, -half)]);
+    out
+}
+
 /// ARGB → a cor do Aylis.
 pub fn color(argb: u32) -> Color {
     Color::rgba((argb >> 16) as u8, (argb >> 8) as u8, argb as u8, (argb >> 24) as u8)
@@ -303,6 +331,18 @@ pub fn draw(canvas: &mut dyn Canvas, m: &Mark) {
         Mark::Pointer(p) => crate::pointer::draw(canvas, p),
         Mark::Arrow(a) => {
             let (s0, s1, head) = shape(a);
+            // Translúcida: um contorno só, senão o corpo escureceria dentro da ponta.
+            if a.color >> 24 != 0xFF && a.len() > head_size(a.width).0 {
+                let mut path = Path::new();
+                let outline = outline(a);
+                path.move_to(outline[0].0, outline[0].1);
+                for p in &outline[1..] {
+                    path.line_to(p.0, p.1);
+                }
+                path.close();
+                canvas.fill_path(&path, &Brush::Solid(color(a.color)));
+                return;
+            }
             if a.len() > head_size(a.width).0 {
                 canvas.draw_line(pt(s0), pt(s1), &pen(a.color, a.width));
             }
@@ -318,7 +358,7 @@ pub fn draw(canvas: &mut dyn Canvas, m: &Mark) {
             canvas.stroke_rect(RectF::new(l, t, w, h), 0.0, &p);
         }
         Mark::Stroke(s) => {
-            let (w, c) = (s.drawn_width(), s.drawn_color());
+            let (w, c) = (s.drawn_width(), s.color);
             let dot = RectF::new(0.0, 0.0, w, w);
             // O marca-texto anda em trechos retos (horizontal, vertical, 45°).
             let points = if s.marker { marker_path(&s.points, w) } else { s.points.clone() };
@@ -419,8 +459,14 @@ mod tests {
     fn marca_texto_largo_e_translucido() {
         let pen = Stroke { points: vec![(0.0, 0.0), (50.0, 0.0)], width: 4.0, color: PALETTE[1], marker: false };
         let marker = Stroke { marker: true, ..pen.clone() };
-        assert_eq!((pen.drawn_width(), pen.drawn_color()), (4.0, PALETTE[1]));
-        assert_eq!((marker.drawn_width(), marker.drawn_color() >> 24), (12.0, 0x80));
+        assert_eq!(pen.drawn_width(), 4.0);
+        assert_eq!((marker.drawn_width(), with_opacity(marker.color, OPACITY_MARKER) >> 24), (12.0, 0x80));
+        // A porcentagem da barra vai e volta sem mudar, e a cor fica.
+        for p in (OPACITY_MIN..=OPACITY_MAX).step_by(OPACITY_STEP as usize) {
+            let c = with_opacity(PALETTE[3], p);
+            assert_eq!((opacity_of(c), c & 0x00FF_FFFF), (p, PALETTE[3] & 0x00FF_FFFF));
+        }
+        assert_eq!(with_opacity(PALETTE[3], 100), PALETTE[3]);
         assert!(marker.bounds().height > pen.bounds().height);
     }
 
