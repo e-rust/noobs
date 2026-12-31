@@ -25,6 +25,12 @@ impl ToastStack {
     pub fn set_card_width(self, ui: &mut Ui, value: f64) {
         handles::write(ui, self.id, "card_width", value)
     }
+    pub fn max_visible(self, ui: &Ui) -> i64 {
+        handles::read(ui, self.id, "max_visible").and_then(|v| v.to_i64().ok()).unwrap_or_default()
+    }
+    pub fn set_max_visible(self, ui: &mut Ui, value: i64) {
+        handles::write(ui, self.id, "max_visible", value)
+    }
     pub fn on_dismiss(self, ui: &Ui) -> String {
         handles::text(ui, handles::read(ui, self.id, "on_dismiss"))
     }

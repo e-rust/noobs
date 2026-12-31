@@ -49,6 +49,12 @@ impl TitleBar {
     pub fn set_show_close(self, ui: &mut Ui, value: bool) {
         handles::write(ui, self.id, "show_close", value)
     }
+    pub fn window_menu(self, ui: &Ui) -> bool {
+        handles::read(ui, self.id, "window_menu").and_then(|v| v.to_bool().ok()).unwrap_or_default()
+    }
+    pub fn set_window_menu(self, ui: &mut Ui, value: bool) {
+        handles::write(ui, self.id, "window_menu", value)
+    }
     pub fn left(self, ui: &Ui) -> f64 {
         handles::read(ui, self.id, "left").and_then(|v| v.to_f64().ok()).unwrap_or_default()
     }

@@ -49,6 +49,12 @@ impl MenuItem {
     pub fn set_auto_check(self, ui: &mut Ui, value: bool) {
         handles::write(ui, self.id, "auto_check", value)
     }
+    pub fn group_index(self, ui: &Ui) -> i64 {
+        handles::read(ui, self.id, "group_index").and_then(|v| v.to_i64().ok()).unwrap_or_default()
+    }
+    pub fn set_group_index(self, ui: &mut Ui, value: i64) {
+        handles::write(ui, self.id, "group_index", value)
+    }
     pub fn icon(self, ui: &Ui) -> aylis::prelude::IconRef {
         aylis::prelude::IconRef::from(handles::text(ui, handles::read(ui, self.id, "icon")))
     }

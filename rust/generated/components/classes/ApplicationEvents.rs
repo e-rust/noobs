@@ -228,6 +228,9 @@ impl ApplicationEvents {
     pub fn firewall_allow(self, ui: &mut Ui, public: bool) -> Result<(), String> {
         handles::try_call(ui, self.id, "firewall_allow", &[public.into()]).map(|_| ())
     }
+    pub fn wake_display(self, ui: &mut Ui) -> Result<(), String> {
+        handles::try_call(ui, self.id, "wake_display", &[]).map(|_| ())
+    }
     pub fn gpu_usage(self, ui: &mut Ui) -> Result<f64, String> {
         let v = handles::try_call(ui, self.id, "gpu_usage", &[])?;
         Ok(v.to_f64().unwrap_or_default())
