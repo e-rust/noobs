@@ -475,7 +475,9 @@ impl AvVideoEncoder {
             if self.pkt.duration <= 0 {
                 self.pkt.duration = 1;
             }
-            if let Some(p) = self.pkt.clone_pkt() {
+            if let Some(mut p) = self.pkt.clone_pkt() {
+                // O buffer em memória guarda milhares destes e conta só o `size`.
+                p.shrink();
                 out.push(p);
             }
             self.pkt.unref();
@@ -780,6 +782,94 @@ impl AudioEncoder for AvAacEncoder {
             if let Err(e) = self.drain(out) {
                 log!("Captura: flush do AAC: {e}");
             }
+        }
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use windows::Win32::Graphics::Direct3D11::{D3D11_BIND_RENDER_TARGET, D3D11_SUBRESOURCE_DATA, D3D11_USAGE_DEFAULT};
+
+    /// Textura NV12 com ruído: o 1º quadro sai grande e os seguintes, iguais, minúsculos.
+    fn noise(dev: &Device, w: u32, h: u32) -> ID3D11Texture2D {
+        let mut seed = 1u32;
+        let px: Vec<u8> = (0..w * h * 3 / 2)
+            .map(|_| {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                16 + ((seed >> 24) % 220) as u8
+            })
+            .collect();
+        let desc = D3D11_TEXTURE2D_DESC {
+            Width: w,
+            Height: h,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: DXGI_FORMAT_NV12,
+            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Usage: D3D11_USAGE_DEFAULT,
+            BindFlags: D3D11_BIND_RENDER_TARGET.0 as u32,
+            CPUAccessFlags: 0,
+            MiscFlags: 0,
+        };
+        let init = D3D11_SUBRESOURCE_DATA { pSysMem: px.as_ptr() as *const c_void, SysMemPitch: w, SysMemSlicePitch: 0 };
+        let mut t = None;
+        unsafe { dev.device.CreateTexture2D(&desc, Some(&init), Some(&mut t)) }.unwrap();
+        t.unwrap()
+    }
+
+    #[test]
+    fn encolher_nao_muda_o_pacote() {
+        if !crate::media_tests::dlls() {
+            eprintln!(r"FFmpeg indisponivel (runtime\) — teste pulado.");
+            return;
+        }
+        let mut p = Packet::alloc().unwrap();
+        assert!(unsafe { (api().unwrap().codec.av_new_packet)(p.ptr(), 1 << 20) } >= 0);
+        let want: Vec<u8> = (0..1000u32).map(|i| (i * 7) as u8).collect();
+        unsafe { std::ptr::copy_nonoverlapping(want.as_ptr(), p.data, want.len()) };
+        (p.size, p.pts, p.dts, p.flags, p.duration) = (1000, 42, 40, AV_PKT_FLAG_KEY, 3);
+        let other = p.clone_pkt().unwrap();
+        p.shrink();
+        assert!(p.reserved() < 2000, "{} reservados", p.reserved());
+        assert_eq!((p.size, p.pts, p.dts, p.flags, p.duration), (1000, 42, 40, AV_PKT_FLAG_KEY, 3));
+        for q in [&p, &other] {
+            assert_eq!(unsafe { std::slice::from_raw_parts(q.data, 1000) }, &want[..]);
+        }
+    }
+
+    /// O buffer guarda milhares de pacotes e conta o `size` deles: se cada um segurar mais
+    /// memória que isso, o limite configurado não vale. O SVT-AV1 entregava todo pacote num
+    /// bloco do tamanho do MAIOR já visto (6 MB de vídeo reservavam 600 MB).
+    #[test]
+    fn pacote_reserva_so_o_que_usa() {
+        if !crate::media_tests::dlls() {
+            eprintln!(r"FFmpeg indisponivel (runtime\) — teste pulado.");
+            return;
+        }
+        let dev = Device::create().unwrap();
+        for codec in ["libx264", "libsvtav1", "h264_amf", "hevc_amf", "av1_amf", "h264_nvenc", "hevc_nvenc", "av1_nvenc"] {
+            let (w, h) = if is_hw(codec) { (1280, 720) } else { (640, 360) };
+            let cfg = VideoEncoderConfig { codec: codec.into(), width: w, height: h, fps: 30, crf: 23, keyframe_sec: 1 };
+            let mut enc = match AvVideoEncoder::open(&dev, &cfg) {
+                Ok(e) => e,
+                Err(e) if is_hw(codec) => {
+                    println!("{codec}: não abre nesta máquina ({e})");
+                    continue;
+                }
+                Err(e) => panic!("{codec}: {e}"),
+            };
+            let tex = noise(&dev, w, h);
+            let mut out = Vec::new();
+            for i in 0..60 {
+                enc.encode(&dev, &tex, i, false, &mut out).unwrap();
+            }
+            enc.flush(&mut out);
+            assert!(out.len() >= 58, "{codec}: {} pacotes", out.len());
+            let used: usize = out.iter().map(|p| p.size as usize).sum();
+            let reserved: usize = out.iter().map(|p| p.reserved()).sum();
+            println!("{codec}: {} pacotes, {used} bytes, {reserved} reservados", out.len());
+            assert!(reserved <= used + used / 4 + out.len() * 128, "{codec}: {used} bytes de vídeo seguram {reserved}");
         }
     }
 }

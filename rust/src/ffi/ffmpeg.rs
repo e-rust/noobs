@@ -804,6 +804,32 @@ impl Packet {
         let p = unsafe { (a.codec.av_packet_clone)(self.0) };
         (!p.is_null()).then_some(Self(p))
     }
+    /// Memória que o pacote segura (`AVBufferRef.size`): pode ser bem mais que o `size`.
+    pub fn reserved(&self) -> usize {
+        if self.buf.is_null() {
+            return 0;
+        }
+        // SAFETY: `AVBufferRef` é `{ buffer, data, size }`, estável.
+        unsafe { ((self.buf as *const u8).add(16) as *const usize).read() }
+    }
+    /// Troca um bloco bem maior que os dados por um do tamanho deles; o resto do pacote
+    /// (tempos, marcas) não muda. O SVT-AV1 entrega todo pacote num bloco do tamanho do
+    /// maior já visto. Sem memória para a cópia, fica como está.
+    pub fn shrink(&mut self) {
+        let size = self.size.max(0) as usize;
+        if self.data.is_null() || self.reserved() <= size + size / 8 + 256 {
+            return;
+        }
+        let (Ok(a), Some(mut exact)) = (api(), Packet::alloc()) else { return };
+        if unsafe { (a.codec.av_new_packet)(exact.ptr(), self.size) } < 0 {
+            return;
+        }
+        // SAFETY: os dois têm `size` bytes; o bloco antigo sai no `Drop` do `exact`.
+        unsafe { std::ptr::copy_nonoverlapping(self.data, exact.data, size) };
+        let (new, old) = (&mut *exact, &mut **self);
+        std::mem::swap(&mut new.buf, &mut old.buf);
+        std::mem::swap(&mut new.data, &mut old.data);
+    }
 }
 
 impl std::ops::Deref for Packet {
